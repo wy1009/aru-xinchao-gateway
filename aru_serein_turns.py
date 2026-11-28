@@ -69,15 +69,12 @@ def render_event_exchanges(hook_context, native_cards, groups):
     from serein.recall.germany.gateway import GatewayService
     render_cards = GatewayService._render_hook_recall_additional_context
     parts = []
-    intro_pending = True
 
-    def add_group(group, include_event):
-        nonlocal intro_pending
+    def add_group(group, include_event, *, include_intro=False):
         event, originals, shared_with = group
         cards = [event, *originals] if include_event else originals
         if cards:
-            parts.append(render_cards(cards, include_intro=intro_pending))
-            intro_pending = False
+            parts.append(render_cards(cards, include_intro=include_intro))
         if shared_with:
             parts.append(f"本事件与《{shared_with}》共用同一轮原话，见该事件下方。")
 
@@ -97,8 +94,8 @@ def render_event_exchanges(hook_context, native_cards, groups):
                     and all(type(n) is int for n in clipped)
                     and cursor <= clipped[0] <= clipped[1] <= len(hook_context)):
                 parts.append(hook_context[cursor:clipped[0]])
-                for remaining in groups[i:]:
-                    add_group(remaining, include_event=True)
+                for offset, remaining in enumerate(groups[i:]):
+                    add_group(remaining, include_event=True, include_intro=offset == 0)
                 cursor = clipped[1]
                 break
             # An older Hook may not provide positions.
@@ -108,7 +105,6 @@ def render_event_exchanges(hook_context, native_cards, groups):
         parts.append(hook_context[cursor:])
     else:
         parts.clear()
-        intro_pending = True
-        for group in groups:
-            add_group(group, include_event=True)
+        for index, group in enumerate(groups):
+            add_group(group, include_event=True, include_intro=index == 0)
     return "\n\n".join(p.strip() for p in parts if p.strip())

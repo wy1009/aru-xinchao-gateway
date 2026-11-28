@@ -80,6 +80,10 @@ class EventExchanges(unittest.TestCase):
         self.assertEqual(block.count(reminder), n)
         marked = re.findall(re.escape(reminder) + r"\n\[(?:typed_memory ref=(?:event|scene):|memory_card id=[^\]]+ source=(?:event|scene)\])", block)
         self.assertEqual(len(marked), n)
+        lines = [line for line in block.splitlines() if line.strip()]
+        for i, line in enumerate(lines):
+            if line.startswith("[memory_card ") and line.endswith(" source=raw]"):
+                self.assertIn(lines[i - 1], ("[/typed_memory]", "[/memory_card]"))
         stack = []
         for line in block.splitlines():
             tag = re.fullmatch(r"\[(/?)(Serein Gateway (?:Hook|Full) Recall|typed_memory|memory_card|preferences|arc_materials)(?: [^\]]+)?\]", line)
@@ -136,7 +140,7 @@ class EventExchanges(unittest.TestCase):
             offsets = [block.index(term) for term in terms]
             self.assertEqual(offsets, sorted(offsets))
             self.assert_card_tags(block, 3)
-            self.assertEqual(block.count("how_to_apply:"), 1)
+            self.assertEqual(block.count("how_to_apply:"), int(any("evidence_clip" in card for card in cards)))
             self.assertTrue(block.endswith("[/Serein Gateway Full Recall]"))
         # Skipped/revised cards must never survive through the unchecked Hook text.
         subset = render_event_exchanges(context, cards, groups[1:2])
