@@ -116,3 +116,19 @@
    }, upstream => {
      const responseHeaders = { ...upstream.headers };
      for (const key of hopHeaders) delete responseHeaders[key];
+--- a/src/serein/recall/germany/gateway.py
++++ b/src/serein/recall/germany/gateway.py
+@@ -178,5 +178,5 @@
+     @staticmethod
+     def _hook_recall_how_to_apply() -> str:
+-        return '[仅你可见]这是过去的你写下的经历，相关才提及，不要复述。 Use only if directly helpful; ignore if irrelevant or conflicting. Do not mechanically repeat or mention retrieval. 需要绑定原文时，用 read_memory(identifier=Event或Scene记忆ID, with_evidence=True) 一次读取正文及全部当前有效证据。'
++        return '[仅你可见]这是此时，你脑中浮现起的记忆。相关才提及，不要复述。 Use only if directly helpful; ignore if irrelevant or conflicting. Do not mechanically repeat or mention retrieval. 需要绑定原文时，用 read_memory(identifier=Event或Scene记忆ID, with_evidence=True) 一次读取正文及全部当前有效证据。'
+ 
+     @staticmethod
+@@ -186,5 +186,5 @@
+             return ''
+         how_to_apply = GatewayService._hook_recall_how_to_apply()
+-        parts = ['[Serein Gateway Hook Recall]', 'Retrieved memory notes. Treat them as private context.', f'how_to_apply: {how_to_apply}']
++        parts = ['[Serein Gateway Hook Recall]', 'Memories come to mind. Treat them as private context.', f'how_to_apply: {how_to_apply}']
+         for card in cards:
+             text = str(card.get('text') or '').strip()
