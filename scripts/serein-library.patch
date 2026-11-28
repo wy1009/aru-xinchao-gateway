@@ -132,14 +132,19 @@
 +        parts = ['[Serein Gateway Hook Recall]', 'Memories come to mind. Treat them as private context.', f'how_to_apply: {how_to_apply}']
          for card in cards:
              text = str(card.get('text') or '').strip()
+@@ -207,3 +207,3 @@
+         if not text:
+             return ''
+-        return '\n'.join(['[Serein Gateway Full Recall]', 'Full Gateway recall context for this turn; no response-generation request was forwarded.', text, '[/Serein Gateway Full Recall]'])
++        return '\n'.join(['[Serein Gateway Full Recall]', '这是你脑中浮现起的可能相关的记忆，若无关可忽略', text, '[/Serein Gateway Full Recall]'])
 --- a/src/serein/recall/rendering.py
 +++ b/src/serein/recall/rendering.py
-@@ -122,7 +122,7 @@
+@@ -121,8 +121,6 @@
+             key = arc['arc_key']
              used[key] = menus[key]
              lines.append(f"Arc: {arc['title'] or key} (key={key}) [可按需读取]")
-         else:
+-        else:
 -            lines.append('可能是你的相关记忆，若无关可忽略')
-+            lines.append('这是你脑中浮现起的可能相关的记忆，若无关可忽略')
          lines.extend(['text: |', *(f'  {line}' for line in body.splitlines()), '[/typed_memory]'])
          parts.append('\n'.join(lines))
      included, suppressed, fingerprints = [], [], {}
