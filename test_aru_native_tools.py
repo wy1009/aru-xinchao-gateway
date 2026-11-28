@@ -333,3 +333,75 @@ class NativeTools(unittest.TestCase):
         self.assertEqual(json.loads(parts[0,0][1])["arguments"],{"query":value})
         self.assertEqual(json.loads(parts[0,1][1])["arguments"],{})
         self.assertIsNone(json.loads(parts[1,0][1])["arguments"])
+
+
+class MaterialEdits(unittest.TestCase):
+    def projection(self, method, payload, writer, *, paired=True, wire_text=False, expanded=False):
+        reader = flat(method)
+        edit = flat(writer)
+        catalog = [{"server": "Serein", "count": 2, "tools": [reader, edit]}]
+        receipt = {"status": "succeeded", "server": {"name": "Serein"},
+                   "tool": {"name": method, "schemaName": reader["alias"]},
+                   "structuredContent": payload, "content": [{"type": "text", "text": json.dumps(payload)}]}
+        content = json.dumps(receipt)
+        if wire_text:
+            content = [{"type": "text", "text": content}]
+        msgs = [env(), {"role": "assistant", "tool_calls": [
+            call(native.DISPATCH, native.wrapped(reader, '{}'), "read")]},
+            {"role": "tool", "tool_call_id": "read" if paired else "missing", "content": content}]
+        if expanded:
+            msgs.extend([{"role": "assistant", "tool_calls": [call("listMCPTools", "{}", "list")]},
+                         {"role": "tool", "tool_call_id": "list", "content": json.dumps({
+                             "kind": "mcp_tool_directory", "scope": "server", "complete": True,
+                             "server": {"name": "Serein"}, "items": [{"tool": t["alias"]} for t in (reader, edit)]})}])
+        allowed = {}
+        body = {"messages": msgs, "tools": [builtin(native.DISPATCH)]}
+        before = copy.deepcopy(body)
+        out, projected = native.project(body, catalog, is_aru_environment, as_text, response_tools=allowed)
+        self.assertEqual(before, body)
+        self.assertNotIn("material_reads", json.dumps(out))
+        return json.loads(as_text(out["messages"][2]["content"])), projected, allowed, edit
+
+    def test_full_read_stable_for_model_both_transports_and_both_materials(self):
+        for prefix, field, writer in [("card", "cardId", "writeInformationCard"),
+                                      ("ref", "reference", "updateLongTermReference")]:
+            identifier = prefix + "-1111222233334444"
+            handle = identifier + "@2"
+            doc = {"id": identifier, "content": "保留原文 @2", field: handle}
+            for expanded in (True, False):
+                receipt, projected, allowed, edit = self.projection("openMemorySource", doc, writer,
+                                                                    wire_text=expanded, expanded=expanded)
+                for shown in (receipt["structuredContent"], json.loads(receipt["content"][0]["text"])):
+                    self.assertEqual(shown, {**doc, field: identifier})
+                args = {field: identifier, "content": "新正文", **({"subject": "主题"} if prefix == "card" else {})}
+                name = edit["function"]["name"]
+                want = {"tool": edit["alias"], "arguments": {**args, field: handle}}
+                for fn_name, raw in [(name, json.dumps(args)), (native.DISPATCH, native.wire({**want, "arguments": args}))]:
+                    tc = call(fn_name, raw, "w")
+                    result = {"choices": [{"finish_reason": "tool_calls", "message": {"tool_calls": [tc]}}]}
+                    native.restore(result, projected, allowed)
+                    self.assertEqual(json.loads(tc["function"]["arguments"]), want)
+                    stream = native.StreamCalls(projected, {}, allowed)
+                    stream.apply({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{
+                        "name":fn_name,"arguments":raw}}]}}]})
+                    delta = {}
+                    stream.apply({"choices":[{"delta":delta,"finish_reason":"tool_calls"}]})
+                    self.assertEqual(json.loads(delta["tool_calls"][0]["function"]["arguments"]), want)
+
+    def test_only_matching_full_reads_in_this_history_can_authorize_an_edit(self):
+        identifier = "ref-aaaaaaaaaaaaaaaa"
+        writer = "updateLongTermReference"
+        field = "reference"
+        doc = {"id": identifier, "content": "完整", field: identifier + "@2"}
+        hit = {"id": identifier, "revision": 2, "passage": "片段"}
+        def check(method, payload, paired=True):
+            receipt, _, allowed, edit = self.projection(method, payload, writer, paired=paired)
+            self.assertNotIn(identifier + "@", json.dumps(receipt))
+            self.assertNotIn('"revision"', json.dumps(receipt["structuredContent"]))
+            raw = native.known_call(edit["alias"], native.wire({field: identifier + "@99", "content": "改"}), allowed)
+            return json.loads(raw)["arguments"][field]
+        self.assertEqual(check("search_library", {"items":[{**hit, "opened":doc}]}), doc[field])
+        self.assertEqual(check("list_materials", {"items":[hit]}), identifier)
+        self.assertEqual(check("search_library", {"items":[hit]}), identifier)
+        self.assertEqual(check("openMemorySource", {**doc, "page":1, "totalPages":2}), identifier)
+        self.assertEqual(check("openMemorySource", doc, paired=False), identifier)

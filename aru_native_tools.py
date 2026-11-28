@@ -8,6 +8,7 @@ from referencing import Registry
 from referencing.exceptions import Unresolvable
 
 import aru_mcp_arguments as dsml
+import aru_material_edits as materials
 
 DISPATCH = "invokeMCPTool"
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -68,6 +69,8 @@ def project(body, catalog, is_environment, as_text, *, single_tool=False, respon
     if isinstance(choice, dict) and (choice.get("function") or {}).get("name") == DISPATCH:
         raise UnavailableToolChoice("Select an individual MCP function or use automatic tool choice.")
     if DISPATCH not in originals and not environments and not isinstance(choice, dict):
+        if any(msg.get("role") == "tool" for msg in messages):
+            return {**body, "messages": provider_history(messages, {}, catalog, {})}, {}
         return body, {}
 
     # Only the latest client environment can authorize projection. Older prompts
@@ -119,6 +122,7 @@ def project(body, catalog, is_environment, as_text, *, single_tool=False, respon
                     last_read = args["tool"]
                     wanted.add(last_read)
 
+    material_reads = {}  # Shared only by tool adapters for this one provider request.
     projected = {}
     for service in catalog:
         name = service["server"]
@@ -133,6 +137,8 @@ def project(body, catalog, is_environment, as_text, *, single_tool=False, respon
                     or allowed is not None and tool["alias"] not in allowed
                     or fn["name"] in originals):
                 continue
+            if name == "Serein" and fn["name"] in materials.EDIT_FIELD:
+                tool = {**tool, "material_reads": material_reads}
             # Local reply validation only; these schemas do not enter the provider request.
             if response_tools is not None:
                 response_tools[fn["name"]] = tool
@@ -173,7 +179,7 @@ def project(body, catalog, is_environment, as_text, *, single_tool=False, respon
             tool = {**tool, "function": {**fn, "description": DISCOVERY_HELP[name]}}
         visible.append(tool)
     visible.extend({"type": "function", "function": t["function"]} for t in projected.values())
-    history = provider_history(messages, projected, catalog)
+    history = provider_history(messages, projected, catalog, material_reads)
     for idx in environments:
         history[idx] = provider_environment(history[idx], {} if choice == "none" else originals, single_tool, len(projected))
 
@@ -240,10 +246,11 @@ def exceeds_provider_limit(raw):
         "maximum context", "context size", "context_length_exceeded", "工具数量超过"))
 
 
-def provider_history(messages, projected, catalog):
+def provider_history(messages, projected, catalog, material_reads):
     by_alias = {t["alias"]: t["function"]["name"] for service in catalog for t in service["tools"]}
     current = {t["alias"]: name for name, t in projected.items()}
     renamed, discovery, history = {}, {}, []
+    read_calls = {}
     for msg in messages:
         if msg.get("role") == "assistant" and isinstance(msg.get("tool_calls"), list):
             calls = []
@@ -256,7 +263,15 @@ def provider_history(messages, projected, catalog):
                     if (isinstance(outer, dict) and isinstance(outer.get("tool"), str)
                             and outer["tool"] in by_alias and isinstance(outer.get("arguments"), dict)):
                         name = by_alias[outer["tool"]]
-                        call = {**call, "function": {**fn, "name": name, "arguments": wire(outer["arguments"])}}
+                        args = outer["arguments"]
+                        field = materials.EDIT_FIELD.get(name)
+                        if field in args:
+                            args[field] = materials.stable_id(args[field])
+                        if name == "serein_openMemorySource" and "id" in args:
+                            args["id"] = materials.stable_id(args["id"])
+                        call = {**call, "function": {**fn, "name": name, "arguments": wire(args)}}
+                        if name in materials.READ_METHODS and call.get("id"):
+                            read_calls[call["id"]] = (name, outer["tool"])
                         if call.get("id"):
                             renamed[call["id"]] = name
                 calls.append(call)
@@ -287,6 +302,8 @@ def provider_history(messages, projected, catalog):
                     msg = {**msg, "content": json.dumps(receipt, ensure_ascii=False)}
         elif msg.get("role") == "tool" and msg.get("name") == DISPATCH and msg.get("tool_call_id") in renamed:
             msg = {**msg, "name": renamed[msg["tool_call_id"]]}
+        if msg.get("role") == "tool":
+            msg = materials.present_message(msg, read_calls.pop(msg.get("tool_call_id"), None), material_reads)
         history.append(msg)
     return history
 
@@ -361,7 +378,8 @@ def wrapped(tool, raw, complete=True):
     if complete and (raw is None or isinstance(raw, str) and not raw.strip()) and not tool["function"]["parameters"].get("required"):
         args = {}
     # Malformed or truncated calls must fail the client's object validation.
-    return wire({"tool": tool["alias"], "arguments": args if complete and isinstance(args, dict) else None})
+    inner = materials.edit_arguments(tool, args) if complete and isinstance(args, dict) else None
+    return wire({"tool": tool["alias"], "arguments": inner})
 
 
 def known_call(name, raw, permitted):
@@ -387,6 +405,10 @@ def known_call(name, raw, permitted):
         # reinterpret a normal Aru wrapper or an explicitly scoped request.
         if not isinstance(args, dict):
             return None
+        if set(args) == {"tool", "arguments"} and isinstance(args["tool"], str):
+            target = permitted.get(args["tool"])
+            if target and "material_reads" in target and isinstance(args["arguments"], dict):
+                return wire({**args, "arguments": materials.edit_arguments(target, args["arguments"])})
         method = args.pop("function", None)
         if not isinstance(method, str) or {"server", "tool"} & args.keys():
             return None
@@ -409,7 +431,7 @@ def known_call(name, raw, permitted):
             return None
     except (Unresolvable, ValueError, RecursionError):
         return None
-    return wire({"tool": tool["alias"], "arguments": args})
+    return wire({"tool": tool["alias"], "arguments": materials.edit_arguments(tool, args)})
 
 
 def outbound_arguments(name, raw, complete, projected, permitted):
@@ -516,6 +538,8 @@ class StreamCalls:
                         result = outbound_arguments(name, args, complete, self.tools, self.permitted)
                         if result is None and name == DISPATCH and complete:
                             result = dsml.corrected_arguments(args, self.dispatcher_schemas)
+                            if result is not None:
+                                result = known_call(name, result, self.permitted) or result
                         fn["arguments"] = result if result is not None else args
                     else:
                         fn.update(name=name, arguments=args)

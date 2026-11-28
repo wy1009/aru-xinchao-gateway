@@ -222,7 +222,7 @@ def recall(settings, query):
     if items:
         lines.append('[Serein 命中资料 · 历史资料，仅在相关时参考]')
         for r in items:
-            lines.append(json.dumps({k:r[k] for k in ('id','kind','title','revision','passage')},ensure_ascii=False))
+            lines.append(json.dumps({k:r[k] for k in ('id','kind','title','passage')},ensure_ascii=False))
         lines.append('[/Serein 命中资料]')
     return {'context':'\n'.join(lines) if directory else '', 'count':len(items),
             'titles':len(directory),'warnings':hits['warnings']}
