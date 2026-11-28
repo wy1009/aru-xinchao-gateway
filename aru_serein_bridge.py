@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request
 from serein.compat.raw_archive import raw_archive
 from serein.config import load_settings
-from aru_recollection import READ_ORIGINAL, verified_card
+from serein.recall.germany.gateway import GatewayService
 from serein.recall.rendering import render
 from serein.core.store import Store
 
@@ -332,9 +332,6 @@ def evidence(p:dict):
     # When a returned card is stale, only render the independently revalidated subset.
     use_hook = bool(hook_context) and len(delivered_docs) == len(native_cards)
     compact_cards = supplements if use_hook else [*delivered_docs, *supplements]
-    parts = [hook_context] if use_hook else []
-    parts.extend(verified_card(card) for card in compact_cards)
-    if delivered_docs:
-        parts.append(READ_ORIGINAL)
-    context = "\n\n".join(parts)
+    compact = GatewayService._render_hook_recall_additional_context(compact_cards)
+    context = "\n\n".join(part for part in (hook_context if use_hook else "", compact) if part)
     return {"items": out, "context": context}
