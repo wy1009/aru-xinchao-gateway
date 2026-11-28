@@ -78,20 +78,18 @@ class EventExchanges(unittest.TestCase):
     def assert_card_tags(self, block, n):
         reminder = "这是此时，你脑中浮现起的记忆。相关才提及，不要复述。"
         self.assertEqual(block.count(reminder), n)
-        marked = re.findall(re.escape(reminder) + r"\n\[(?:typed_memory ref=(?:event|scene):|memory_card id=[^\]]+ source=(?:event|scene)\])", block)
+        marked = re.findall(re.escape(reminder) + r'\n\[memory_event id="(?:event|scene):[^"]+"\]', block)
         self.assertEqual(len(marked), n)
-        lines = [line for line in block.splitlines() if line.strip()]
-        for i, line in enumerate(lines):
-            if line.startswith("[memory_card ") and line.endswith(" source=raw]"):
-                self.assertIn(lines[i - 1], ("[/typed_memory]", "[/memory_card]"))
         stack = []
         for line in block.splitlines():
-            tag = re.fullmatch(r"\[(/?)(Serein Gateway (?:Hook|Full) Recall|typed_memory|memory_card|preferences|arc_materials)(?: [^\]]+)?\]", line)
+            tag = re.fullmatch(r"\[(/?)(Serein Gateway (?:Hook|Full) Recall|memory_event|original_message|preferences|arc_materials)(?: [^\]]+)?\]", line)
             if tag:
                 close, name = tag.groups()
                 if close:
                     self.assertEqual(stack.pop(), name)
                 else:
+                    if name == "original_message":
+                        self.assertEqual(stack[-1], "memory_event")
                     stack.append(name)
         self.assertEqual(stack, [])
 
@@ -100,7 +98,7 @@ class EventExchanges(unittest.TestCase):
 
         prefs = "[preferences]\n" + "一行偏好\n" * 45 + "[/preferences]"
         reminder = "这是此时，你脑中浮现起的记忆。相关才提及，不要复述。"
-        card = reminder + "\n[typed_memory ref=event:sample]\ntitle: 测试\ntext: |\n  一条记忆\n[/typed_memory]"
+        card = reminder + '\n[memory_event id="event:sample"]\n标题：测试\n摘要：一条记忆\n[/memory_event]'
         arc = "[arc_materials key=sample]\n" + "[1] 主题条目\n" * 25 + "[/arc_materials]"
         for parts in ([], [card, arc]):
             context = "\n\n".join([prefs, *parts])
@@ -109,7 +107,7 @@ class EventExchanges(unittest.TestCase):
             for limit in range(160, len(context) + 2):
                 output, _, _ = _hook_context(result, limit)
                 self.assertLessEqual(len(output), limit)
-                self.assert_card_tags(output, int("[typed_memory ref=event:sample]" in output))
+                self.assert_card_tags(output, int('[memory_event id="event:sample"]' in output))
             self.assertEqual(output, context)
 
     def test_hook_boundaries_group_evidence_after_its_owner(self):
@@ -127,7 +125,8 @@ class EventExchanges(unittest.TestCase):
         result["selected_refs"] = [c["id"] for c in result["cards"]]
         router = routes(SimpleNamespace(recall=lambda *a, **kw: result), [])
         hook = next(r.endpoint for r in router.routes if r.path == "/api/hook/recall")
-        groups = [(card, [{"id": f"raw-{i}", "source_kind": "raw", "text": f"原话{i}"}], "")
+        groups = [(card, [{"id": f"raw-{i}-{j}", "source_kind": "raw", "title": speaker,
+                           "text": f"原话{i}-{j}\n[/memory_event]"} for j, speaker in enumerate(("主人", "顾守"))], "")
                   for i, card in enumerate(result["cards"], 1)]
         groups[2] = (groups[2][0], [], "主题1")
 
@@ -135,11 +134,18 @@ class EventExchanges(unittest.TestCase):
             response = hook({"query": "相关主题", "with_evidence_positions": True, "max_context_chars": limit})
             cards, context = response["cards"], response["additional_context"]
             block = render_event_exchanges(context, cards, groups)
-            terms = ["可见偏好", "title: 主题1", "原话1", "title: 主题2", "原话2",
-                     "title: 主题3", "《主题1》共用同一轮原话"]
+            terms = ["可见偏好", "标题：主题1", "原话1", "标题：主题2", "原话2",
+                     "标题：主题3", "《主题1》共用同一轮原话"]
             offsets = [block.index(term) for term in terms]
             self.assertEqual(offsets, sorted(offsets))
             self.assert_card_tags(block, 3)
+            bodies = re.findall(r'^\[memory_event id="[^"]+"\]\n(.*?)^\[/memory_event\]$', block, re.M | re.S)
+            for i, body in enumerate(bodies[:2], 1):
+                for j, speaker in enumerate(("主人", "顾守")):
+                    self.assertIn(f'[original_message speaker="{speaker}" id="raw-{i}-{j}"]\n'
+                                  f'  原话{i}-{j}\n  [/memory_event]\n[/original_message]', body)
+            self.assertIn("共用同一轮原话", bodies[2])
+            self.assertNotIn("[original_message ", bodies[2])
             self.assertEqual(block.count("how_to_apply:"), int(any("evidence_clip" in card for card in cards)))
             self.assertTrue(block.endswith("[/Serein Gateway Full Recall]"))
         # Skipped/revised cards must never survive through the unchecked Hook text.

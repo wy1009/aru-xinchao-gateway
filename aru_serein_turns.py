@@ -66,45 +66,37 @@ def select_exchange(conn, ranked, before, visible):
 
 def render_event_exchanges(hook_context, native_cards, groups):
     """Attach complete exchanges at native renderer boundaries, never inside authored text."""
-    from serein.recall.germany.gateway import GatewayService
-    render_cards = GatewayService._render_hook_recall_additional_context
+    from serein.recall.germany.gateway import GatewayService, MEMORY_EVENT_END, event_evidence
+
+    def compact(verified):
+        cards = [dict(event, original_messages=originals, shared_with=shared)
+                 for event, originals, shared in verified]
+        return GatewayService._render_hook_recall_additional_context(cards)
+
+    # Stale cards invalidate the native layout. Render only the verified groups.
+    if not hook_context or [g[0]["id"] for g in groups] != [c["id"] for c in native_cards]:
+        return compact(groups)
+
     parts = []
-
-    def add_group(group, include_event, *, include_intro=False):
-        event, originals, shared_with = group
-        cards = [event, *originals] if include_event else originals
-        if cards:
-            parts.append(render_cards(cards, include_intro=include_intro))
-        if shared_with:
-            parts.append(f"本事件与《{shared_with}》共用同一轮原话，见该事件下方。")
-
-    # Stale cards invalidate the original layout. Render only the verified groups.
-    complete = hook_context and [g[0]["id"] for g in groups] == [c["id"] for c in native_cards]
     cursor = 0
-    if complete:
-        for i, (card, group) in enumerate(zip(native_cards, groups)):
-            end = card.get("evidence_after")
-            if type(end) is int and cursor < end <= len(hook_context):
-                parts.append(hook_context[cursor:end])
-                add_group(group, include_event=False)
-                cursor = end
-                continue
-            clipped = card.get("evidence_clip")
-            if (isinstance(clipped, list) and len(clipped) == 2
-                    and all(type(n) is int for n in clipped)
-                    and cursor <= clipped[0] <= clipped[1] <= len(hook_context)):
-                parts.append(hook_context[cursor:clipped[0]])
-                for offset, remaining in enumerate(groups[i:]):
-                    add_group(remaining, include_event=True, include_intro=offset == 0)
-                cursor = clipped[1]
-                break
-            # An older Hook may not provide positions.
-            complete = False
+    closing = "\n" + MEMORY_EVENT_END
+    for i, (card, (_, originals, shared)) in enumerate(zip(native_cards, groups)):
+        end = card.get("evidence_after")
+        if type(end) is int and cursor < end <= len(hook_context) and hook_context.endswith(closing, cursor, end):
+            # The native position is measured before we insert any messages.
+            parts.append(hook_context[cursor:end - len(closing)])
+            parts.extend(event_evidence(originals, shared))
+            parts.append(MEMORY_EVENT_END)
+            cursor = end
+            continue
+        clipped = card.get("evidence_clip")
+        if (isinstance(clipped, list) and len(clipped) == 2
+                and all(type(n) is int for n in clipped)
+                and cursor <= clipped[0] <= clipped[1] <= len(hook_context)):
+            parts.extend((hook_context[cursor:clipped[0]], compact(groups[i:])))
+            cursor = clipped[1]
             break
-    if complete:
-        parts.append(hook_context[cursor:])
-    else:
-        parts.clear()
-        for index, group in enumerate(groups):
-            add_group(group, include_event=True, include_intro=index == 0)
-    return "\n\n".join(p.strip() for p in parts if p.strip())
+        # Older Hook versions may supply a different envelope or no positions.
+        return compact(groups)
+    parts.append(hook_context[cursor:])
+    return "\n".join(p.strip() for p in parts if p.strip())
