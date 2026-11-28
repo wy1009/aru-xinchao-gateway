@@ -1,4 +1,5 @@
 import importlib.util
+import re
 import sqlite3
 import unittest
 
@@ -74,6 +75,39 @@ class ReplyLinks(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("serein"), "requires the Serein runtime")
 class EventExchanges(unittest.TestCase):
+    def assert_card_tags(self, block, n):
+        reminder = "这是此时，你脑中浮现起的记忆。相关才提及，不要复述。"
+        self.assertEqual(block.count(reminder), n)
+        marked = re.findall(re.escape(reminder) + r"\n\[(?:typed_memory ref=(?:event|scene):|memory_card id=[^\]]+ source=(?:event|scene)\])", block)
+        self.assertEqual(len(marked), n)
+        stack = []
+        for line in block.splitlines():
+            tag = re.fullmatch(r"\[(/?)(Serein Gateway (?:Hook|Full) Recall|typed_memory|memory_card|preferences|arc_materials)(?: [^\]]+)?\]", line)
+            if tag:
+                close, name = tag.groups()
+                if close:
+                    self.assertEqual(stack.pop(), name)
+                else:
+                    stack.append(name)
+        self.assertEqual(stack, [])
+
+    def test_context_limit_preserves_paired_labels(self):
+        from serein.api.gateway import _hook_context
+
+        prefs = "[preferences]\n" + "一行偏好\n" * 45 + "[/preferences]"
+        reminder = "这是此时，你脑中浮现起的记忆。相关才提及，不要复述。"
+        card = reminder + "\n[typed_memory ref=event:sample]\ntitle: 测试\ntext: |\n  一条记忆\n[/typed_memory]"
+        arc = "[arc_materials key=sample]\n" + "[1] 主题条目\n" * 25 + "[/arc_materials]"
+        for parts in ([], [card, arc]):
+            context = "\n\n".join([prefs, *parts])
+            result = {"cards": [{"id": "event:sample"}] if parts else [], "context": context,
+                      "context_block_sizes": [len(p) for p in parts]}
+            for limit in range(160, len(context) + 2):
+                output, _, _ = _hook_context(result, limit)
+                self.assertLessEqual(len(output), limit)
+                self.assert_card_tags(output, int("[typed_memory ref=event:sample]" in output))
+            self.assertEqual(output, context)
+
     def test_hook_boundaries_group_evidence_after_its_owner(self):
         from types import SimpleNamespace
         from serein.api.gateway import routes
@@ -101,10 +135,12 @@ class EventExchanges(unittest.TestCase):
                      "title: 主题3", "《主题1》共用同一轮原话"]
             offsets = [block.index(term) for term in terms]
             self.assertEqual(offsets, sorted(offsets))
+            self.assert_card_tags(block, 3)
             self.assertEqual(block.count("how_to_apply:"), 1)
             self.assertTrue(block.endswith("[/Serein Gateway Full Recall]"))
         # Skipped/revised cards must never survive through the unchecked Hook text.
         subset = render_event_exchanges(context, cards, groups[1:2])
+        self.assert_card_tags(subset, 1)
         self.assertIn("原话2", subset)
         self.assertNotIn("主题1", subset)
         self.assertNotIn("主题3", subset)

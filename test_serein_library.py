@@ -346,6 +346,8 @@ class Materials(unittest.TestCase):
             recalled = search.recall(self.settings, q)
             self.assertEqual(recalled['titles'], 2)
             self.assertIn('Serein MCP 的 openMemorySource(id)', recalled['context'])
+            labels = [line for line in recalled['context'].splitlines() if 'Serein ' in line and line.startswith('[')]
+            self.assertEqual(labels, ['[Serein 资料目录]', '[/Serein 资料目录]', '[Serein 命中资料]', '[/Serein 命中资料]'])
 
         def delete_during_rerank(q, docs):
             store.delete(self.db, ref, 1)

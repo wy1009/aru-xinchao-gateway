@@ -216,11 +216,11 @@ def recall(settings, query):
     directory = catalog(settings.database)
     current = {d['id']: d['revision'] for d in directory}
     items = [r for r in hits['items'] if current.get(r['id']) == r['revision']]
-    lines = ['[Serein 资料目录 · 标题与 ID；用 Serein MCP 的 openMemorySource(id) 读全文；更新时沿用返回的 cardId 或 reference]']
+    lines = ['[Serein 资料目录]', '标题与 ID；用 Serein MCP 的 openMemorySource(id) 读全文；更新时沿用返回的 cardId 或 reference。']
     lines.extend(json.dumps({k:d[k] for k in ('kind','title','id')},ensure_ascii=False) for d in directory)
     lines.append('[/Serein 资料目录]')
     if items:
-        lines.append('[Serein 命中资料 · 历史资料，仅在相关时参考]')
+        lines.extend(('[Serein 命中资料]', '历史资料，仅在相关时参考。'))
         for r in items:
             lines.append(json.dumps({k:r[k] for k in ('id','kind','title','passage')},ensure_ascii=False))
         lines.append('[/Serein 命中资料]')
