@@ -136,7 +136,7 @@
          if not text:
              return ''
 -        return '\n'.join(['[Serein Gateway Full Recall]', 'Full Gateway recall context for this turn; no response-generation request was forwarded.', text, '[/Serein Gateway Full Recall]'])
-+        return '\n'.join(['[Serein Gateway Full Recall]', '这是你脑中浮现起的可能相关的记忆，若无关可忽略', text, '[/Serein Gateway Full Recall]'])
++        return '\n'.join(['[Serein Gateway Full Recall]', '这是此时，你脑中浮现起的可能相关的记忆，若无关可忽略', text, '[/Serein Gateway Full Recall]'])
 --- a/src/serein/recall/rendering.py
 +++ b/src/serein/recall/rendering.py
 @@ -121,8 +121,6 @@
