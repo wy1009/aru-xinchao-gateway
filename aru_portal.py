@@ -5,13 +5,17 @@ import hashlib
 import hmac
 import json
 import os
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from starlette.applications import Starlette
-from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from starlette.concurrency import run_in_threadpool
 from starlette.routing import Mount, Route
 
+import aru_browser_sessions as sessions
 from aru_archive_upload import app as full_archive_upload
 from aru_prompt_log import prompt_log
 from aru_enrich_job import queue
@@ -94,12 +98,39 @@ routes = Starlette(lifespan=lifespan, routes=[
 
 async def app(scope, receive_body, send):
     if scope["type"] == "http":
-        header = dict(scope["headers"]).get(b"authorization", b"").decode("latin1")
-        if not authorized(header):
+        request = Request(scope)
+        # Only the local Serein web proxy calls this path; Caddy publishes /aru-backup only.
+        check = scope["path"] == "/_internal/aru-web-session" and request.method == "GET"
+        browser = scope["scheme"] == "https" and (
+            scope["path"] == path or scope["path"].startswith(path + "/") or check)
+        header = request.headers.get("authorization", "")
+        basic = authorized(header)
+        token = request.cookies.get(sessions.NAME) if browser else None
+        remembered = False
+        if token and (not header or basic):
+            try:
+                remembered = await run_in_threadpool(sessions.valid, dest, token, PASSWORD_DIGEST)
+            except (sqlite3.Error, OSError):
+                pass  # Basic authentication remains available if session storage is unavailable.
+        if not (basic or remembered):
             response = PlainTextResponse("请使用上传专用账号登录。", status_code=401, headers={
                 **NO_CACHE, "WWW-Authenticate": 'Basic realm="Aru Backup", charset="UTF-8"',
             })
             return await response(scope, receive_body, send)
+        if browser and basic and not remembered and request.method == "GET" and "text/html" in request.headers.get("accept", ""):
+            original_send = send
+            async def send_with_session(message):
+                if message["type"] == "http.response.start" and 200 <= message["status"] < 300:
+                    try:
+                        cookies = await run_in_threadpool(sessions.issue, dest, PASSWORD_DIGEST, path)
+                    except (sqlite3.Error, OSError):
+                        cookies = []
+                    message = {**message, "headers": [*message.get("headers", []),
+                               *((b"set-cookie", cookie.encode("ascii")) for cookie in cookies)]}
+                await original_send(message)
+            send = send_with_session
+        if check and browser:
+            return await Response(status_code=204, headers=NO_CACHE)(scope, receive_body, send)
         if not OB_SYNC_ENABLED and scope["path"].rstrip("/") in OB_SYNC_PATHS:
             response = PlainTextResponse("OB 已停用，备份同步和记忆补全已暂停。",
                                          status_code=503, headers=NO_CACHE)

@@ -1,0 +1,31 @@
+--- a/web/server/gateway.mjs
++++ b/web/server/gateway.mjs
+@@ -6,5 +6,5 @@
+ import { memoryToken } from './sereinBackend.mjs';
+ import { preview } from 'vite';
+-import { requireWebAuth } from './aru_serein_web_auth.mjs';
++import { requireBrowserAuth, requireWebAuth } from './aru_serein_web_auth.mjs';
+ 
+ const filename = process.env.SEREIN_WEB_AUTH_FILE;
+@@ -27,5 +27,5 @@
+ const hopHeaders = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
+ 
+-const server = http.createServer((req, res) => {
++const server = http.createServer(async (req, res) => {
+   let path;
+   try { path = new URL(req.url, 'http://localhost').pathname; }
+@@ -59,5 +59,5 @@
+     if (!originOK) { res.writeHead(403); res.end('Invalid origin'); return; }
+   }
+-  if (!chat && !oauth && !requireWebAuth(req, res, filename)) return;
++  if (!chat && !oauth && !(await requireBrowserAuth(req, res, filename))) return;
+   if (path === '/__serein/gateway-key/copy' || path === '/__serein/gateway-key/rotate') {
+     const respond = (status, data) => {
+@@ -119,4 +119,7 @@
+   }, upstream => {
+     const responseHeaders = { ...upstream.headers };
++    if (res.hasHeader('Set-Cookie') && responseHeaders['set-cookie']) {
++      responseHeaders['set-cookie'] = [...responseHeaders['set-cookie'], ...res.getHeader('Set-Cookie')];
++    }
+     for (const key of hopHeaders) delete responseHeaders[key];
+     res.writeHead(upstream.statusCode, responseHeaders);

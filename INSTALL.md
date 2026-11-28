@@ -74,7 +74,7 @@ Serein 上游仓库为 `https://github.com/Yinglianchun/Serein`，使用提交 `
 两个服务的内部认证使用 systemd 凭据，Aru 客户端和备份页沿用现有认证。
 
 在服务器的 `/etc/gushou-serein/web.env` 设置 `SEREIN_PUBLIC_ORIGIN=https://你的域名`。管理后台的「记忆」页在该站点的 `/__serein/#memory`，与备份页共用 Aru 登录。
-官方 Web 前端以 `SEREIN_BASE_PATH=/__serein/` 构建。将 `aru_serein_web_auth.mjs` 放入 Web 的 `server/` 目录，把 `server/gateway.mjs` 中 `requireWebAuth` 的导入路径从 `./webAuth.mjs` 改为 `./aru_serein_web_auth.mjs`，即可沿用备份页的认证。Caddy 将 `/__serein/*` 原样转给
+官方 Web 前端以 `SEREIN_BASE_PATH=/__serein/` 构建。将 `aru_serein_web_auth.mjs` 放入 Web 的 `server/` 目录，把 `server/gateway.mjs` 中 `requireWebAuth` 的导入路径从 `./webAuth.mjs` 改为 `./aru_serein_web_auth.mjs`，再应用 `scripts/serein-browser-session.patch`。将 `aru_browser_sessions.py` 与 `aru_portal.py` 一起部署到备份服务。两个 HTTPS 网页共用 30 天的浏览器会话，服务端在备份状态目录中保存随机凭证的摘要和到期时间。Caddy 将 `/__serein/*` 原样转给
 `gushou-serein-web.service`（本机 18217）。备份密码更换时一并重启该服务，以重新加载凭据。
 
 顾守以手动上传的完整 `.polarisarchive` 为原话来源。`gushou-serein-sync.timer` 检查已完成的上传，按会话和备份消息 ID 校正新增、修改、删除及排除，只导入顾守获准会话的聊天原文。服务器上的 `/etc/gushou-serein/.backup-only` 使桥接服务拒绝实时原话，启用备份校正。网关设置 `NIAN_SEREIN_LIVE_CAPTURE=0`，普通聊天仍可召回已整理的事件。
