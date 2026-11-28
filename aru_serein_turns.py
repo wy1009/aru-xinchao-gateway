@@ -62,3 +62,53 @@ def select_exchange(conn, ranked, before, visible):
         if texts not in visible:
             return pair
     return ()
+
+
+def render_event_exchanges(hook_context, native_cards, groups):
+    """Attach complete exchanges at native renderer boundaries, never inside authored text."""
+    from serein.recall.germany.gateway import GatewayService
+    render_cards = GatewayService._render_hook_recall_additional_context
+    parts = []
+    intro_pending = True
+
+    def add_group(group, include_event):
+        nonlocal intro_pending
+        event, originals, shared_with = group
+        cards = [event, *originals] if include_event else originals
+        if cards:
+            parts.append(render_cards(cards, include_intro=intro_pending))
+            intro_pending = False
+        if shared_with:
+            parts.append(f"本事件与《{shared_with}》共用同一轮原话，见该事件下方。")
+
+    # Stale cards invalidate the original layout. Render only the verified groups.
+    complete = hook_context and [g[0]["id"] for g in groups] == [c["id"] for c in native_cards]
+    cursor = 0
+    if complete:
+        for i, (card, group) in enumerate(zip(native_cards, groups)):
+            end = card.get("evidence_after")
+            if type(end) is int and cursor < end <= len(hook_context):
+                parts.append(hook_context[cursor:end])
+                add_group(group, include_event=False)
+                cursor = end
+                continue
+            clipped = card.get("evidence_clip")
+            if (isinstance(clipped, list) and len(clipped) == 2
+                    and all(type(n) is int for n in clipped)
+                    and cursor <= clipped[0] <= clipped[1] <= len(hook_context)):
+                parts.append(hook_context[cursor:clipped[0]])
+                for remaining in groups[i:]:
+                    add_group(remaining, include_event=True)
+                cursor = clipped[1]
+                break
+            # An older Hook may not provide positions.
+            complete = False
+            break
+    if complete:
+        parts.append(hook_context[cursor:])
+    else:
+        parts.clear()
+        intro_pending = True
+        for group in groups:
+            add_group(group, include_event=True)
+    return "\n\n".join(p.strip() for p in parts if p.strip())

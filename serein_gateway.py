@@ -113,7 +113,7 @@ def query_text(turns):
 async def hook_cards(client, query, session):
     response = await client.post(API + "/api/hook/recall", headers=headers(), timeout=11, json={
         "query": query, "session_id": session, "max_notes": 3, "max_chars": 460,
-        "use_passages": True,
+        "use_passages": True, "with_evidence_positions": True,
     })
     response.raise_for_status()
     result = response.json()

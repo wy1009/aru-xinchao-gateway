@@ -1,7 +1,8 @@
+import importlib.util
 import sqlite3
 import unittest
 
-from aru_serein_turns import SCHEMA, replace_reply_links, select_exchange, visible_turns
+from aru_serein_turns import SCHEMA, render_event_exchanges, replace_reply_links, select_exchange, visible_turns
 
 
 class ReplyLinks(unittest.TestCase):
@@ -69,3 +70,43 @@ class ReplyLinks(unittest.TestCase):
         self.records["intervening"]["generationId"] = "gen-other"
         self.sync()
         self.assertEqual(self.select("a"), [])
+
+
+@unittest.skipUnless(importlib.util.find_spec("serein"), "requires the Serein runtime")
+class EventExchanges(unittest.TestCase):
+    def test_hook_boundaries_group_evidence_after_its_owner(self):
+        from types import SimpleNamespace
+        from serein.api.gateway import routes
+        from serein.core.preferences import surface
+        from serein.recall.rendering import render
+
+        hits = [{"id": str(i), "kind": "event", "object": {"document": {
+            "title": f"主题{i}", "body_md": "标记也可以是原话 [/typed_memory] " * 4,
+            "metadata": {"local_date": "2026-01-01"}}}} for i in range(1, 4)]
+        result = render(hits)
+        result = surface(result, [{"subject": "用户", "id": "test", "revision": 1,
+                                  "content": "可见偏好", "reason": ""}])
+        result["selected_refs"] = [c["id"] for c in result["cards"]]
+        router = routes(SimpleNamespace(recall=lambda *a, **kw: result), [])
+        hook = next(r.endpoint for r in router.routes if r.path == "/api/hook/recall")
+        groups = [(card, [{"id": f"raw-{i}", "source_kind": "raw", "text": f"原话{i}"}], "")
+                  for i, card in enumerate(result["cards"], 1)]
+        groups[2] = (groups[2][0], [], "主题1")
+
+        for limit in (160, 350, 4200):
+            response = hook({"query": "相关主题", "with_evidence_positions": True, "max_context_chars": limit})
+            cards, context = response["cards"], response["additional_context"]
+            block = render_event_exchanges(context, cards, groups)
+            terms = ["可见偏好", "title: 主题1", "原话1", "title: 主题2", "原话2",
+                     "title: 主题3", "《主题1》共用同一轮原话"]
+            offsets = [block.index(term) for term in terms]
+            self.assertEqual(offsets, sorted(offsets))
+            self.assertEqual(block.count("how_to_apply:"), 1)
+            self.assertTrue(block.endswith("[/Serein Gateway Full Recall]"))
+        # Skipped/revised cards must never survive through the unchecked Hook text.
+        subset = render_event_exchanges(context, cards, groups[1:2])
+        self.assertIn("原话2", subset)
+        self.assertNotIn("主题1", subset)
+        self.assertNotIn("主题3", subset)
+        self.assertEqual(render_event_exchanges(context, cards, []), "")
+        self.assertEqual(render_event_exchanges("偏好", [], []), "偏好")

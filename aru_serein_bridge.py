@@ -10,11 +10,10 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from serein.compat.raw_archive import raw_archive
 from serein.config import load_settings
 from serein.recall.dates import memory_dates
-from serein.recall.germany.gateway import GatewayService
 from serein.recall.rendering import render
 from serein.core.store import Store
 
-from aru_serein_turns import select_exchange, visible_turns
+from aru_serein_turns import render_event_exchanges, select_exchange, visible_turns
 from aru_serein_alignment import align, chronology, split_original
 from aru_serein_store import BEIJING, SOURCE, LIVE, fingerprint, put_original, remove_original
 
@@ -276,11 +275,10 @@ def evidence(p:dict):
     out=[]
     native_cards = p["cards"]
     hook_context = p.get("hook_context", "")
-    delivered_docs = []
-    supplements = []
+    groups = []
     focus=grams(p["latest"]);context=grams(p["query"])
     visible = visible_turns(p.get("visible", []))
-    emitted = set()
+    shared_exchanges = {}
     before = p.get("before", 2**62)
     with Store(settings.database,read_only=True) as st:
         c=st.conn
@@ -317,21 +315,21 @@ def evidence(p:dict):
                 summary=(excerpt if excerpt and excerpt in doc["body_md"] else doc["body_md"])
                 item={"date":day or "日期未明","title":doc["title"][:90],
                       "summary":short_quote(summary,focus,context,380)}
+                raw_cards = []
+                shared_with = ''
                 pair = select_exchange(c, ranked, before, visible)
                 if pair:
                     raw_cards = [evidence_card(row) for row in pair]
                     pair_ids = tuple(raw["id"] for raw in raw_cards)
                     item["original_ids"] = pair_ids
-                    if pair_ids not in emitted:
-                        supplements.extend(raw_cards)
-                        emitted.add(pair_ids)
+                    shared_with = shared_exchanges.get(pair_ids, '')
+                    if shared_with:
+                        raw_cards = []
+                    else:
+                        shared_exchanges[pair_ids] = doc["title"] or card["id"]
                 out.append(item)
-                delivered_docs.append({"id": card["id"], "source_kind": kind, "title": item["title"],
-                                       "text": item["summary"], **memory_dates(doc, kind)})
-    # Preserve the complete Hook response, including preferences or Arc menus.
-    # When a returned card is stale, only render the independently revalidated subset.
-    use_hook = bool(hook_context) and len(delivered_docs) == len(native_cards)
-    compact_cards = supplements if use_hook else [*delivered_docs, *supplements]
-    compact = GatewayService._render_hook_recall_additional_context(compact_cards)
-    context = "\n\n".join(part for part in (hook_context if use_hook else "", compact) if part)
+                event = {"id": card["id"], "source_kind": kind, "title": item["title"],
+                         "text": item["summary"], **memory_dates(doc, kind)}
+                groups.append((event, raw_cards, shared_with))
+    context = render_event_exchanges(hook_context, native_cards, groups)
     return {"items": out, "context": context}
