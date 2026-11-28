@@ -345,7 +345,8 @@ class Materials(unittest.TestCase):
             self.assertEqual([x['id'] for x in after['items']],[ref])
             recalled = search.recall(self.settings, q)
             self.assertEqual(recalled['titles'], 2)
-            self.assertIn('Serein MCP 的 openMemorySource(id)', recalled['context'])
+            self.assertIn('openMemorySource(id)', recalled['context'])
+            self.assertIn('长期资料里的一段 · 手册', recalled['context'])
 
         def delete_during_rerank(q, docs):
             store.delete(self.db, ref, 1)

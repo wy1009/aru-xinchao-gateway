@@ -9,6 +9,7 @@ from urllib.parse import urlencode
 from starlette.responses import HTMLResponse
 from prompt_audit import PAGE_SIZE, page_records
 from usage_ledger import KINDS, summary
+from aru_recollection import START as RECOLLECTION_START, END as RECOLLECTION_END
 
 BEIJING = timezone(timedelta(hours=8))
 FEEDS = {"gateway": ("发给模型", "/run/nian-audit-gateway"), "bridge": ("手机已收件", "/run/nian-audit-bridge"),
@@ -89,6 +90,8 @@ def split_context(text):
         return "", text
     if first.startswith("<hindsight_memories>\n"):
         prefix, suffix = "<hindsight_memories>\n", "\n</hindsight_memories>\n\n"
+    elif first.startswith(RECOLLECTION_START):
+        prefix, suffix = RECOLLECTION_START, RECOLLECTION_END
     elif first.startswith(CONTEXT_PREFIX):
         prefix, suffix = CONTEXT_PREFIX, CONTEXT_END
     else:
