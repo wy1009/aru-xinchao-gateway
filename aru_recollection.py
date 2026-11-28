@@ -3,21 +3,20 @@
 START = "【顾守心里】\n"
 END = "\n【回到眼前】\n\n主人此刻说：\n"
 INTRO = (
-    "听主人说话时，有时会想起我们从前的事。和眼下有关的，我自然说起就好。"
-    "那时的原话留在那时，主人后来纠正过的，我记着后来的说法。记不真切的地方，我不猜。"
+    "从前和主人相处的片段，有时会浮上顾守心头。聊到相关的事，自然提起就好。"
+    "主人后来纠正过的，以后来的说法为准。记不清的细节不必猜。"
 )
-READ_ORIGINAL = "想再听一遍当时的原话，我可以用 read_memory(identifier=回忆索引, with_evidence=True) 翻回那一段。"
+READ_ORIGINAL = "想核对当时的原话，可以用 read_memory(identifier=回忆索引, with_evidence=True) 翻回那一段。"
 
 
 def heading(identifier):
-    return f"【我记得的那一幕】（回忆索引 {identifier}）"
+    return f"【往事 · 顾守的视角】（回忆索引 {identifier}）"
 
 
 def verified_card(card):
     if card["source_kind"] == "raw":
         speaker, _, when = card["title"].partition(" · ")
-        voice = {"主人": "主人", "顾守": "顾守（我）"}[speaker]
-        title = f"【当时的原话 · {voice} · {when}】（原话索引 {card['id']}）"
+        title = f"【当时的原话 · {speaker} · {when}】（原话索引 {card['id']}）"
     else:
         title = f"{heading(card['id'])}\n{card['title']}\n原话日期：{card['date']}"
     # Indenting every line keeps quoted dialogue distinct from the surrounding prompt.
@@ -39,7 +38,7 @@ def native_context(context, limit):
                 lines.append("  " + line)
         elif line == "[preferences]":
             section = "preferences"
-            lines.append("【我记得的喜好】")
+            lines.append("【记得的喜好】")
         elif line.startswith("[typed_memory ref=") and line.endswith("]"):
             section = "memory"
             lines.append(heading(line[len("[typed_memory ref="):-1]))
@@ -53,7 +52,7 @@ def native_context(context, limit):
             if sep and field in labels:
                 lines.append((labels[field] + "：" if labels[field] else "") + value)
             elif line == "date_basis: source_messages":
-                lines.append("这些日期记的是我们当时说话的时间。")
+                lines.append("日期取自当时的对话。")
             elif line.startswith("Arc: "):
                 lines.append("同一段往事：" + line[5:])
             elif line not in ("text: |", "date_basis: memory_date", "可能是你的相关记忆，若无关可忽略"):
@@ -77,7 +76,7 @@ def material_notes(directory, hits=()):
     for hit in hits:
         label = "信息卡" if hit["kind"] == "信息卡" else "长期资料里的一段"
         lines.extend([f"【{label} · {hit['title']}】（{hit['id']}）", *("  " + part for part in hit["passage"].split("\n"))])
-    lines.append("【我可以翻看的资料】")
+    lines.append("【可翻阅的资料】")
     lines.extend(f"  {doc['kind']} · {doc['title']}（{doc['id']}）" for doc in directory)
     lines.append("想看哪份，就用 serein_openMemorySource(id) 翻开全文。要补写时，沿用读到的 cardId 或 reference。")
     return "\n".join(lines)
