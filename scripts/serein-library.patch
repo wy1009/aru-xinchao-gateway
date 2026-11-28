@@ -118,20 +118,30 @@
      for (const key of hopHeaders) delete responseHeaders[key];
 --- a/src/serein/recall/germany/gateway.py
 +++ b/src/serein/recall/germany/gateway.py
-@@ -178,5 +178,5 @@
+@@ -178,13 +178,13 @@
      @staticmethod
      def _hook_recall_how_to_apply() -> str:
 -        return '[仅你可见]这是过去的你写下的经历，相关才提及，不要复述。 Use only if directly helpful; ignore if irrelevant or conflicting. Do not mechanically repeat or mention retrieval. 需要绑定原文时，用 read_memory(identifier=Event或Scene记忆ID, with_evidence=True) 一次读取正文及全部当前有效证据。'
 +        return '[仅你可见]这是此时，你脑中浮现起的记忆。相关才提及，不要复述。 Use only if directly helpful; ignore if irrelevant or conflicting. Do not mechanically repeat or mention retrieval. 需要绑定原文时，用 read_memory(identifier=Event或Scene记忆ID, with_evidence=True) 一次读取正文及全部当前有效证据。'
  
      @staticmethod
-@@ -186,5 +186,5 @@
+     def _render_hook_recall_additional_context(cards: list[dict[str, Any]]) -> str:
+-        from ..dates import date_lines
++        from ..dates import recall_date_lines
+         if not cards:
              return ''
          how_to_apply = GatewayService._hook_recall_how_to_apply()
 -        parts = ['[Serein Gateway Hook Recall]', 'Retrieved memory notes. Treat them as private context.', f'how_to_apply: {how_to_apply}']
 +        parts = ['[Serein Gateway Hook Recall]', 'Memories come to mind. Treat them as private context.', f'how_to_apply: {how_to_apply}']
          for card in cards:
              text = str(card.get('text') or '').strip()
+@@ -193,5 +193,5 @@
+             if title:
+                 parts.append(f'title: {title}')
+-            parts.extend(date_lines(card))
++            parts.extend(recall_date_lines(card))
+             if str(card.get('source_kind') or '') == 'diffused':
+                 parts.append('association_not_current_fact: true')
 @@ -207,3 +207,3 @@
          if not text:
              return ''
@@ -139,7 +149,24 @@
 +        return '\n'.join(['[Serein Gateway Full Recall]', '这是此时，你脑中浮现起的可能相关的记忆，若无关可忽略', text, '[/Serein Gateway Full Recall]'])
 --- a/src/serein/recall/rendering.py
 +++ b/src/serein/recall/rendering.py
-@@ -121,8 +121,6 @@
+@@ -3,7 +3,7 @@
+ from .germany.gateway import GatewayService
+ from .germany.utils import bucket_text_for_embedding
+ from .germany.arc_materials import build_arc_materials, displayed_arc_materials, arc_materials_fingerprint
+-from .dates import memory_dates, date_lines
++from .dates import memory_dates, recall_date_lines
+ 
+ 
+ def _arcs(reader, hits, arc_key=None):
+@@ -114,15 +114,13 @@
+             card['reranker_input_tokens'] = excerpt.get('input_tokens')
+         cards.append(card)
+         lines = [f'[typed_memory ref={ref}]', f'title: {title}']
+-        lines.extend(date_lines(card))
++        lines.extend(recall_date_lines(card))
+         arcs = by_owner.get(hit['id'], [])
+         arc = next((c for c in arcs if c['arc_key'] == scope_arc_key), None) if scope_arc_key else (arcs[0] if len(arcs) == 1 else None)
+         if arc:
              key = arc['arc_key']
              used[key] = menus[key]
              lines.append(f"Arc: {arc['title'] or key} (key={key}) [可按需读取]")
@@ -148,3 +175,91 @@
          lines.extend(['text: |', *(f'  {line}' for line in body.splitlines()), '[/typed_memory]'])
          parts.append('\n'.join(lines))
      included, suppressed, fingerprints = [], [], {}
+@@ -132,8 +130,7 @@
+             continue
+         lines = [f'[arc_materials key={key}]', f"Arc: {menu['title'] or key} [可按需读取]", f"material_count: {menu['material_count']}"]
+         for item in menu['materials']:
+-            day = f" {item['date']}" if item['date'] else ''
+-            lines.append(f"[{item['index']}] {item['kind']}: {item['title']}{day} (id={item['id']})")
++            lines.append(f"[{item['index']}] {item['kind']}: {item['title']} (id={item['id']})")
+         if menu['menu_truncated']:
+             lines.append('menu_truncated: true')
+         lines.extend([f'使用 read_arc_materials(arc_key="{key}", picks=[编号]) 一次读取最多5项。', '[/arc_materials]'])
+--- a/src/serein/recall/dates.py
++++ b/src/serein/recall/dates.py
+@@ -1,6 +1,6 @@
+ """Time metadata for memory cards; source-message bounds are not event occurrence claims."""
+ 
+-from datetime import datetime, timezone
++from datetime import date, datetime, timezone
+ from zoneinfo import ZoneInfo
+ 
+ LOCAL_TZ = ZoneInfo('Asia/Shanghai')
+@@ -48,3 +48,22 @@
+     return [f'{key}: {card[key]}' for key in
+             ('date', 'end_date', 'date_basis', 'started_at', 'ended_at',
+              'local_start', 'local_end', 'timezone', 'recorded_at') if card.get(key)]
++
++
++def recall_date_lines(card):
++    """Show at most one calendar-date line in automatic recall. Detailed reads use date_lines."""
++    kind = card.get('source_kind')
++    if kind not in ('event', 'scene'):
++        return []
++    days = []
++    for key in ('date', 'end_date'):
++        try:
++            day = date.fromisoformat(str(card.get(key) or '')[:10]).isoformat()
++        except ValueError:
++            continue
++        if day not in days:
++            days.append(day)
++    if not days:
++        return []
++    label = '对话日期' if kind == 'event' else '记忆日期'
++    return [label + '：' + ' 至 '.join(days)]
+--- a/tests/test_hook_dates.py
++++ b/tests/test_hook_dates.py
+@@ -14,7 +14,7 @@
+     return {**result, 'selected_refs': [f'{kind}:dated']}
+ 
+ 
+-def test_hook_keeps_cross_midnight_source_times_in_cards_and_injection():
++def test_hook_keeps_cross_midnight_source_times_in_cards_and_only_dates_in_injection():
+     result = rendered('event', {'local_date': '2026-09-06', 'local_end_date': '2026-09-07',
+         'source_started_at': '2026-09-06 15:59:12', 'source_ended_at': '2026-09-06T16:02:34Z'})
+     app = FastAPI()
+@@ -29,8 +29,8 @@
+     assert card['date_basis'] == 'source_messages'
+     assert card['timezone'] == 'Asia/Shanghai'
+     for text in (data['additional_context'], result['additional_context']):
+-        assert 'started_at: 2026-09-06T23:59:12+08:00' in text
+-        assert 'ended_at: 2026-09-07T00:02:34+08:00' in text
++        assert '对话日期：2026-09-06 至 2026-09-07' in text
++        assert '23:59' not in text and '00:02' not in text and 'timezone:' not in text
+     assert data['notes'] == data['cards'] and not data['injected']
+ 
+ 
+@@ -48,8 +48,8 @@
+ def test_scene_date_is_not_replaced_by_created_or_modified_date():
+     result = rendered('scene', {'event_date': '2026-08-01', 'created': '2026-08-05', 'updated_at': '2026-09-07'})
+     assert result['cards'][0]['date'] == '2026-08-01'
+-    assert 'date: 2026-08-01' in result['full_additional_context']
++    assert '记忆日期：2026-08-01' in result['full_additional_context']
+     missing = rendered('scene', {'created': '2026-08-05', 'updated_at': '2026-09-07'})
+     assert 'date' not in missing['cards'][0]
+     assert missing['cards'][0]['recorded_at'] == '2026-08-05'
+-    assert 'recorded_at: 2026-08-05' in missing['context']
++    assert '2026-08-05' not in missing['context']
+--- a/tests/test_gateway_contract.py
++++ b/tests/test_gateway_contract.py
+@@ -52,7 +52,8 @@
+         card = result['cards'][0]
+         assert set(card) == {'id', 'source', 'source_kind', 'title', 'text', 'score', 'render_shape', 'date', 'date_basis'}
+         assert card['date'] == '2026-09-07'
+-        assert 'date: 2026-09-07' in result['additional_context']
++        assert '记忆日期：2026-09-07' in result['additional_context']
++        assert result['context'].count('2026-09-07') == 1
+         assert card['score'] == .5279 and card['text'] == '窗边的雨 第二行'
+         assert 'Arc: 雨的故事 (key=rain)' in result['context']
+         assert '[0] narrative: 雨的故事' in result['context']

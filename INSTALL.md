@@ -56,7 +56,7 @@ CREATE INDEX IF NOT EXISTS audit_by_time ON audit(at);
 
 这套扩展共用 Serein 的数据库、鉴权、向量模型和重排模型。「资料」页在 `/__serein/#materials`。打开信息卡或长期资料即可阅读 Markdown 正文、编辑或删除。每份资料保留最近 5 个旧版本。「历史版本」可对照标题、正文及长期资料摘要，并把选中的版本恢复为一个新版本。确认删除后，资料和它的历史一起移除。聊天网关分别查询原生事件和资料，目录包含资料类型、标题及稳定 ID。通过重排的卡片附全文，长期资料附最相关的一段。MCP 的 `search_library` 同时搜索事件、原文、信息卡及长期资料。原话范围来自当前备份许可的会话。
 
-在 Serein `fdab5a8` 源码根目录应用 `scripts/serein-library.patch`，将本仓库的 `serein_library/` 放到服务的 Python 路径（顾守实例为 `/opt/gushou-serein/`），将其中 `web/LibraryPage.jsx`、`web/library.css` 复制到前端的 `src/pages/` 并按原站路径重新构建。已安装 wheel 的实例也需要更新实际加载的 `serein/api/http.py`、`serein/api/mcp.py`、`serein/recall/germany/gateway.py`、`serein/recall/rendering.py`。Web 网关沿用实例的 Aru 登录和原有域名校验。
+在 Serein `fdab5a8` 源码根目录应用 `scripts/serein-library.patch`，将本仓库的 `serein_library/` 放到服务的 Python 路径（顾守实例为 `/opt/gushou-serein/`），将其中 `web/LibraryPage.jsx`、`web/library.css` 复制到前端的 `src/pages/` 并按原站路径重新构建。已安装 wheel 的实例也需要更新实际加载的 `serein/api/http.py`、`serein/api/mcp.py`、`serein/recall/germany/gateway.py`、`serein/recall/rendering.py`、`serein/recall/dates.py`。Web 网关沿用实例的 Aru 登录和原有域名校验。
 
 `systemd/gushou-serein-library.conf` 放在 Serein 服务的 drop-in 目录。以该服务的用户和模型环境运行 `python -m serein_library.prepare --config /etc/gushou-serein/config.toml` 可初始化资料表并续建索引。查询也会补齐新增或修订内容的索引，读取结果按当前版本复核。`scripts/serein-import-materials.py` 仅用于从已有 Aru/Hindsight 部署一次性核对并迁入顾守编写的资料。使用历史部署的 `curated_pages` 读取当初入库所用的备份。运行时资料读写、搜索和注入都在 Serein 中完成。
 
@@ -85,7 +85,7 @@ Serein 上游仓库为 `https://github.com/Yinglianchun/Serein`，使用提交 `
 
 实例专属的事件写作约定可以保存在服务器的 `/etc/gushou-serein/writer-wording.txt`（UTF-8）。整理器优先使用这份文件，未配置时使用内置写作规则。
 
-每次聊天只用主人刚发的这一条消息查询一次 Serein Hook，检索时去掉客户端附加的发送时间。网关按 Hook 的排序注入通过来源校验的记忆卡。每张卡最多附一轮已核对的完整历史原话，以「主人」「顾守」标记。近期已显示的完整对话和多张卡共用的同一轮原话会去重。
+每次聊天只用主人刚发的这一条消息查询一次 Serein Hook，检索时去掉客户端附加的发送时间。网关按 Hook 的排序注入通过来源校验的记忆卡。自动注入的事件最多显示一行来源对话日期，跨日合并成范围。Arc 目录显示标题和 ID。每张卡最多附一轮已核对的完整历史原话，以「主人」「顾守」标记。近期已显示的完整对话和多张卡共用的同一轮原话会去重。
 
 本实例在 Serein 包目录以 `-p1` 应用 `scripts/serein-chitchat-recall.patch`。闲聊、当下情境、亲近和技术闲聊四类消息继续参与候选检索与重排。升级 Serein 时需核对此处路由。登录 `/aru-backup/xinchao-log?feed=recall` 可查看最近十次请求的实际记忆注入，每次最多显示十条聊天消息，正文默认折叠。
 

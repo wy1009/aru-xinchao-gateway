@@ -9,6 +9,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Request
 from serein.compat.raw_archive import raw_archive
 from serein.config import load_settings
+from serein.recall.dates import memory_dates
 from serein.recall.germany.gateway import GatewayService
 from serein.recall.rendering import render
 from serein.core.store import Store
@@ -266,9 +267,8 @@ def hook_card_is_current(card, doc, limit):
 
 def evidence_card(row):
     speaker = "主人" if row["role"] == "user" else "顾守"
-    when = datetime.fromtimestamp(row["stamp"]/1000, BEIJING).strftime("%Y-%m-%d %H:%M")
     return {"id": f"{row['source']}:{row['session']}:{row['mid']}", "source_kind": "raw",
-            "title": f"{speaker} · {when}（北京时间）", "date": when[:10], "text": row["text"]}
+            "title": speaker, "text": row["text"]}
 
 
 @app.post("/evidence")
@@ -327,7 +327,7 @@ def evidence(p:dict):
                         emitted.add(pair_ids)
                 out.append(item)
                 delivered_docs.append({"id": card["id"], "source_kind": kind, "title": item["title"],
-                                       "date": item["date"], "text": item["summary"]})
+                                       "text": item["summary"], **memory_dates(doc, kind)})
     # Preserve the complete Hook response, including preferences or Arc menus.
     # When a returned card is stale, only render the independently revalidated subset.
     use_hook = bool(hook_context) and len(delivered_docs) == len(native_cards)
