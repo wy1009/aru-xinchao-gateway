@@ -151,7 +151,7 @@ async def prompt_log(request):
         chunks.append(f"<h2>{heading}</h2>")
         chunks.append("<p>北京时间。滚动保留最近 7 天，点时间看原文。</p>")
         if feed == "gateway":
-            chunks.append("<p>展开可看本轮请求的消息顺序，以及模型返回的可见回复和工具调用。媒体附件只记类型。旧版记录仅含非助手消息。</p>")
+            chunks.append("<p>点开后从最新一条往前看，消息编号对应原请求顺序。可查看模型的可见回复和工具调用。媒体附件只记类型。旧版记录仅含非助手消息。</p>")
         if not rows:
             chunks.append("<p>还没有记录。</p>")
         for key, at, status in rows[:PAGE_SIZE]:
@@ -166,7 +166,8 @@ async def prompt_log(request):
     else:
         at, status, entries = rows
         chunks.append(f"<h2>{stamp(at)} · {escape(status)}</h2>")
-        for pos, role, kind, text in entries:
+        display_entries = reversed(entries) if feed == "gateway" else entries
+        for pos, role, kind, text in display_entries:
             label = (f"第 {pos} 条 · {role} · " if pos else "") + kind
             chunks.append("<article><b>" + escape(label) + "</b><pre>" + escape(text) + "</pre></article>")
         if not entries:

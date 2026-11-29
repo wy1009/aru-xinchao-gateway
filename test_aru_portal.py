@@ -1,9 +1,11 @@
+import asyncio
 import hashlib
 import importlib
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from starlette.testclient import TestClient
@@ -38,6 +40,17 @@ class PortalTest(unittest.TestCase):
         self.assertIn("answer", html)
         with patch("aru_prompt_log.page_records", return_value=rows):
             self.assertEqual(compact_log("too-old").status_code, 404)
+
+    def test_full_request_displays_latest_first_with_original_positions(self):
+        from aru_prompt_log import prompt_log
+
+        entries = [(1, "system", "请求指令", "first"), (2, "user", "本轮", "second"),
+                   (None, "assistant", "本轮模型回复", "last")]
+        with patch("aru_prompt_log.page_records", return_value=(10, "200", entries)):
+            for params in ({"feed": "gateway", "id": "sample"}, {"id": "sample"}):
+                html = asyncio.run(prompt_log(SimpleNamespace(query_params=params))).body.decode()
+                self.assertLess(html.index("本轮模型回复"), html.index("第 2 条 · user"))
+                self.assertLess(html.index("第 2 条 · user"), html.index("第 1 条 · system"))
 
     def test_ob_pause_blocks_writes_and_preserves_shared_routes(self):
         with tempfile.TemporaryDirectory() as work, patch.dict(os.environ, {
