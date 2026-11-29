@@ -175,9 +175,12 @@ def is_aru_environment(message):
     if not isinstance(content, str) or not content.lstrip().startswith("<environment>"):
         return False
     lines = content.strip().splitlines()
-    return (len(lines) >= 3 and lines[0] == "<environment>"
-            and lines[1].startswith(("aru.feature_slice:", "collaborator.identity:")) and lines[-1] == "</environment>"
-            and "</environment>" not in content.strip()[:-len("</environment>")])
+    if (len(lines) < 3 or lines[0] != "<environment>" or lines[-1] != "</environment>"
+            or "</environment>" in content.strip()[:-len("</environment>")]):
+        return False
+    # Aru can put the current message time before its feature or identity header.
+    header = lines[2] if lines[1].startswith("runtime.current_message_time:") else lines[1]
+    return header.startswith(("aru.feature_slice:", "collaborator.identity:"))
 
 
 def is_external_wake(text):

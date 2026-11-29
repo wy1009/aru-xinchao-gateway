@@ -65,6 +65,25 @@ class NativeTools(unittest.TestCase):
         self.assertTrue(native.restore(result, mapping))
         self.assertEqual(result["choices"][0]["message"]["tool_calls"], [original])
 
+    def test_timestamped_aru_environment_keeps_discovered_tools_across_continuation(self):
+        from gateway import last_user_index
+
+        text = self.body["messages"][-1]["content"].replace(
+            "<environment>\n", "<environment>\nruntime.current_message_time: 08:28\n")
+        self.body["messages"][-1]["content"] = [{"type": "text", "text": text}]
+        self.assertEqual(last_user_index(self.body["messages"]), 0)
+        out, projected = self.project()
+        receipt = json.loads(next(m["content"] for m in out["messages"] if m["role"] == "tool"))
+        self.assertEqual({row["call_as"] for row in receipt["items"]}, set(projected))
+        self.assertIn("serein_list", projected)
+        self.assertNotIn(native.DISPATCH, out["messages"][-1]["content"][0]["text"])
+        for invalid in (
+            text.replace("aru.feature_slice: 1\n", ""),
+            text.replace("</environment>", "</environment>\nordinary chat"),
+            text.replace("aru.feature_slice: 1", "</environment>\naru.feature_slice: 1"),
+        ):
+            self.assertFalse(is_aru_environment({"role": "user", "content": invalid}))
+
     def test_respects_roster_choices_collisions_and_directory(self):
         self.body["messages"].append(env("Disabled(2)"))
         self.assertEqual(self.project()[1], {})
