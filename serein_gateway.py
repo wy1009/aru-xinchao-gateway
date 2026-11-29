@@ -175,7 +175,7 @@ async def material_recall(client, query):
             res = await client.get(API + "/v1/library/materials",headers=headers(),timeout=2)
             res.raise_for_status()
             items = res.json()["items"]
-            context = "[Serein 资料目录]\n用 Serein MCP 的 openMemorySource(id) 读全文；更新时沿用返回的 cardId 或 reference。\n" + "\n".join(
+            context = "[Serein 资料目录]\n要读这份目录里某条资料的全文，直接调用 serein_openMemorySource，把该行的 id 原样传给参数 id。若找不到工具，用 listMCPTools(server=\"serein\") 查 Serein 目录，按返回的 call_as 调用。更新时沿用返回的 cardId 或 reference。\n" + "\n".join(
                 json.dumps({k: row[k] for k in ('kind', 'title', 'id')}, ensure_ascii=False) for row in items) + "\n[/Serein 资料目录]"
             return context, f"资料检索失败 · 目录 {len(items)} 项"
         except (httpx.HTTPError, OSError, ValueError, KeyError):

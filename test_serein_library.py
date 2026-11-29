@@ -345,7 +345,8 @@ class Materials(unittest.TestCase):
             self.assertEqual([x['id'] for x in after['items']],[ref])
             recalled = search.recall(self.settings, q)
             self.assertEqual(recalled['titles'], 2)
-            self.assertIn('Serein MCP 的 openMemorySource(id)', recalled['context'])
+            self.assertIn('直接调用 serein_openMemorySource', recalled['context'])
+            self.assertIn('listMCPTools(server="serein")', recalled['context'])
             labels = [line for line in recalled['context'].splitlines() if 'Serein ' in line and line.startswith('[')]
             self.assertEqual(labels, ['[Serein 资料目录]', '[/Serein 资料目录]', '[Serein 命中资料]', '[/Serein 命中资料]'])
 
