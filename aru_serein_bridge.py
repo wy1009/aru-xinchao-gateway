@@ -13,6 +13,7 @@ from serein.recall.dates import memory_dates
 from serein.recall.rendering import render
 from serein.core.store import Store
 
+import aru_serein_persona
 from aru_serein_turns import render_event_exchanges, select_exchange, visible_turns
 from aru_serein_alignment import align, chronology, split_original
 from aru_serein_store import BEIJING, SOURCE, LIVE, fingerprint, put_original, remove_original
@@ -26,6 +27,11 @@ def authenticate(req:Request):
     if not hmac.compare_digest(req.headers.get("authorization","").encode(),("Bearer "+token).encode()):
         raise HTTPException(401)
 app=FastAPI(dependencies=[Depends(authenticate)],docs_url=None,redoc_url=None,openapi_url=None)
+
+@app.post("/persona/after-reply")
+async def persona_after_reply(exchange: aru_serein_persona.Exchange):
+    return await aru_serein_persona.after_reply(settings.database, exchange)
+
 
 def scopes(c, turns, session, turn):
     explicit = session if session and session != "personal" else None

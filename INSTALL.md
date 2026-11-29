@@ -66,6 +66,8 @@ CREATE INDEX IF NOT EXISTS audit_by_time ON audit(at);
 
 将 `hindsight_gateway.py` 随网关部署，把 `systemd/96-hindsight.conf` 安装到 `nian-gateway.service.d/`，重载 systemd 并重启网关。服务凭据来自本机 Hindsight 的 `/etc/gushou-hindsight/local-key`。顾守入口以最新一条用户消息查询 `gushou` 库的观察，沿用 OpenClaw 的提示文本和 1,024 token 预算。召回简报会显示实际注入的观察与条数。停用旧接入时，同时停用 Serein 服务、同步定时器及其整理任务。
 
+顾守的网关通过 `aru_persona_delivery.py` 接入「心绪」。将这个模块与 `prompt_audit.py` 一起部署到网关，将 `aru_serein_persona.py` 与 `aru_serein_bridge.py` 一起部署到证据桥。启用 `NIAN_SEREIN_PERSONA=1` 和 Serein 后台的「心绪」开关，并为心绪指定模型。完整聊天回复计入轮次。到评估轮次时，网关读取已有回复日志，将最近对话交给 Serein 原生心绪评估器，结果可在 `/__serein/#persona` 查看。
+
 ## 旧版 Serein 试用配置
 
 Serein 上游仓库为 `https://github.com/Yinglianchun/Serein`，使用提交 `fdab5a8af8c966572c47faabed18223079bc91c4`。

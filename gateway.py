@@ -20,6 +20,7 @@ from anyio import CancelScope
 from prompt_audit import log_emotion, log_request, log_reply
 from usage_ledger import UsageCall
 import aru_mcp_arguments
+import aru_persona_delivery
 import aru_native_tools
 import hindsight_gateway as hindsight
 import serein_gateway as serein
@@ -524,10 +525,12 @@ class VisibleChoices:
 
 
 class ReplyAudit(VisibleChoices):
-    def __init__(self, directory, record_id):
+    def __init__(self, directory, record_id, persona_turn=None, wake=None):
         super().__init__()
         self.directory = directory
         self.record_id = record_id
+        self.persona_turn = persona_turn
+        self.wake = wake
 
     def persist(self):
         entries = []
@@ -543,7 +546,14 @@ class ReplyAudit(VisibleChoices):
             entries.append([None, "assistant", label, text])
         if not entries:
             entries.append([None, "assistant", "本轮未收到可见回复", ""])
-        log_reply(self.directory, self.record_id, entries)
+        choice = self.choices.get(0) or {}
+        complete = (not self.invalid and choice.get("finish") == "stop" and not choice["calls"]
+                    and "".join(choice["text"]).strip())
+        return log_reply(self.directory, self.record_id, entries, self.persona_turn if complete else None)
+
+    async def flush(self):
+        if await asyncio.to_thread(self.persist) and self.wake is not None:
+            self.wake.set()
 
 
 class OrganizerResult(VisibleChoices):
@@ -623,16 +633,22 @@ async def relay(upstream, completed, audit=None, meter=None, *, fix_mcp=False, p
                         if isinstance(completed, OrganizerResult):
                             completed.invalid = True
             yield (line + "\n").encode()
+        if data and audit is not None:
+            audit.invalid = True
         # Some compatible providers end cleanly after their terminal choice.
         if not done and not data:
             completed.save()
+    except BaseException:
+        if audit is not None:
+            audit.invalid = True
+        raise
     finally:
         with CancelScope(shield=True):
             await upstream.aclose()
             if meter is not None:
                 await asyncio.to_thread(meter.save)
             if audit is not None:
-                await asyncio.to_thread(audit.persist)
+                await audit.flush()
 
 
 async def models(req, *, organizer=False):
@@ -731,6 +747,11 @@ async def chat(req: Request, *, organizer=False):
         if current:
             recall_query = serein.query_text(current)
     recent = serein.window(messages, user_index, as_text) if use_serein and turn else []
+    persona_wake = getattr(req.app.state, "persona_wake", None)
+    persona_turn = None
+    if persona_wake is not None and serein.query_text(recent):
+        prompt_hash = (turn[4] or lineage(messages, user_index))[1]
+        persona_turn = transcript_hash(turn[1], "persona", prompt_hash)
     source_window = serein.source_window(messages, user_index, as_text) if recent and serein.LIVE_CAPTURE else []
     if MIND_ENABLED and turn and MIND_STATE_MODE != "0":
         state_index = await add_state(messages, turn, window_key(messages, turn))
@@ -804,7 +825,7 @@ async def chat(req: Request, *, organizer=False):
         record_id = await asyncio.to_thread(log_request, directory, outbound["messages"], audit_index,
                                             audit_state, sent_at, f"模型服务 HTTP {upstream.status_code}" + audit_suffix)
         if record_id and upstream.is_success:
-            audit = ReplyAudit(directory, record_id)
+            audit = ReplyAudit(directory, record_id, persona_turn, persona_wake)
     meter = UsageCall(DB.parent / "prompt-audit", "organizer" if organizer else "chat",
                       CHAT, upstream_model, body.get("n") or 1) if upstream.is_success else None
     fix_mcp = not organizer and aru_mcp_arguments.advertised(body)
@@ -827,7 +848,7 @@ async def chat(req: Request, *, organizer=False):
             meter.observe(chunk)
             if audit is not None:
                 audit.accept(chunk, False)
-                await asyncio.to_thread(audit.persist)
+                await audit.flush()
             completed.accept(chunk, False)
             completed.save()
         return Response(
@@ -1353,6 +1374,10 @@ async def lifespan(app):
     ) as client:
         app.state.client = client
         tasks = []
+        if serein.ENABLED and not hindsight.ENABLED and os.environ.get("NIAN_SEREIN_PERSONA") == "1":
+            app.state.persona_wake = asyncio.Event()
+            tasks.append(asyncio.create_task(aru_persona_delivery.worker(
+                client, DB.parent / "prompt-audit", app.state.persona_wake)))
         if serein.ENABLED and not hindsight.ENABLED and serein.LIVE_CAPTURE:
             serein.setup(db)
             tasks.append(asyncio.create_task(serein.worker(app)))
