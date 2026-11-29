@@ -76,7 +76,7 @@ class ReplyLinks(unittest.TestCase):
 @unittest.skipUnless(importlib.util.find_spec("serein"), "requires the Serein runtime")
 class EventExchanges(unittest.TestCase):
     def assert_card_tags(self, block, n):
-        reminder = "这是此时，你脑中浮现起的记忆。相关才提及，不要复述。"
+        reminder = "这是此时，你脑中浮现起的记忆。想起的事不必都说出口，合适的会自然融进回应，不合时宜的就只是你心里知道的事。"
         self.assertEqual(block.count(reminder), n)
         marked = re.findall(re.escape(reminder) + r'\n\[memory_event id="(?:event|scene):[^"]+"\]', block)
         self.assertEqual(len(marked), n)
@@ -97,7 +97,7 @@ class EventExchanges(unittest.TestCase):
         from serein.api.gateway import _hook_context
 
         prefs = "[preferences]\n" + "一行偏好\n" * 45 + "[/preferences]"
-        reminder = "这是此时，你脑中浮现起的记忆。相关才提及，不要复述。"
+        reminder = "这是此时，你脑中浮现起的记忆。想起的事不必都说出口，合适的会自然融进回应，不合时宜的就只是你心里知道的事。"
         card = reminder + '\n[memory_event id="event:sample"]\n标题：测试\n摘要：一条记忆\n[/memory_event]'
         arc = "[arc_materials key=sample]\n" + "[1] 主题条目\n" * 25 + "[/arc_materials]"
         for parts in ([], [card, arc]):

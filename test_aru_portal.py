@@ -21,7 +21,7 @@ class PortalTest(unittest.TestCase):
         messages.extend({"role": "user", "content": f"old-{i}!"} for i in range(13))
         messages.append({"role": "user", "content": [{"type": "text", "text": "question"}]})
         index = len(messages) - 1
-        entries = request_messages(inject(messages, "note <tag>", index), index, None)
+        entries = request_messages(inject(messages, "note <tag>", index), index + 1, None)
         entries.append([None, "assistant", "本轮模型回复 · stop", "answer"])
         rows = [(str(i), 10 + i, "200") for i in range(10)]
         with patch("aru_prompt_log.page_records", side_effect=[rows, (10, "200", entries)]) as records:

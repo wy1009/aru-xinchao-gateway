@@ -128,7 +128,7 @@
  IDENTITY_NAME_EVENT_MARKERS = query_intent_terms('identity_name.event_markers')
  DATE_RECALL_CHAT_MARKERS = query_intent_terms('date_recall.chat_markers')
 +
-+RECALL_REMINDER = '这是此时，你脑中浮现起的记忆。相关才提及，不要复述。'
++RECALL_REMINDER = '这是此时，你脑中浮现起的记忆。想起的事不必都说出口，合适的会自然融进回应，不合时宜的就只是你心里知道的事。'
 +
 +MEMORY_EVENT_END = '[/memory_event]'
 +
@@ -330,7 +330,7 @@
 +    bounds = ' 至 '.join(filter(None, (start, end)))
 +    if not bounds:
 +        return []
-+    label = '对话' if kind == 'event' else '记忆'
++    label = '原话记录' if kind == 'event' else '记忆'
 +    return [label + ('时间' if start_time or end_time else '日期') + '：' + bounds]
 --- a/tests/test_hook_dates.py
 +++ b/tests/test_hook_dates.py
@@ -349,7 +349,7 @@
      for text in (data['additional_context'], result['additional_context']):
 -        assert 'started_at: 2026-09-06T23:59:12+08:00' in text
 -        assert 'ended_at: 2026-09-07T00:02:34+08:00' in text
-+        assert '对话时间：2026-09-06 23:59:12 至 2026-09-07 00:02:34' in text
++        assert '原话记录时间：2026-09-06 23:59:12 至 2026-09-07 00:02:34' in text
 +        assert text.count('23:59:12') == 1 and 'timezone:' not in text
      assert data['notes'] == data['cards'] and not data['injected']
  
@@ -370,10 +370,10 @@
 +def test_event_time_preserves_source_precision_and_uses_one_line():
 +    cases = [
 +        ({'source_started_at':'2026-09-06T02:15:03Z','source_ended_at':'2026-09-06T02:16:04Z'},
-+         '对话时间：2026-09-06 10:15:03 至 10:16:04'),
-+        ({'local_date':'2026-09-06','local_start_time':'12:11'}, '对话时间：2026-09-06 12:11'),
-+        ({'source_started_at':'2026-09-06T02:15Z'}, '对话时间：2026-09-06 10:15'),
-+        ({'source_started_at':'2026-09-06'}, '对话日期：2026-09-06'),
++         '原话记录时间：2026-09-06 10:15:03 至 10:16:04'),
++        ({'local_date':'2026-09-06','local_start_time':'12:11'}, '原话记录时间：2026-09-06 12:11'),
++        ({'source_started_at':'2026-09-06T02:15Z'}, '原话记录时间：2026-09-06 10:15'),
++        ({'source_started_at':'2026-09-06'}, '原话记录日期：2026-09-06'),
 +    ]
 +    from serein.recall.dates import recall_date_lines
 +    for metadata, expected in cases:

@@ -10,6 +10,7 @@ from contextlib import closing
 import httpx
 
 import prompt_audit
+from aru_recall_context import recalled_context
 import serein_gateway as serein
 
 
@@ -41,11 +42,13 @@ def unpack_text(text):
 
 
 def exchange(entries):
-    history, previous, query, answer, ids = [], "", "", "", []
+    history, previous, query, answer = [], "", "", ""
+    context = recalled_context(entries, prompt_audit.split_context)
+    ids = re.findall(r'^\[memory_event id="((?:event|scene):[^"\n]+)"\]$', context, re.M)
     for _, role, label, text in entries:
         kind = label.split(" · ", 1)[0]
         if role == "user" and kind in ("历史", "本轮"):
-            context, original = unpack_text(text)
+            _, original = unpack_text(text)
             original = serein.query_text([{"role": "user", "text": original}])
             if not serein.eligible(original):
                 continue
@@ -53,7 +56,6 @@ def exchange(entries):
                 previous = original
             else:
                 query = original
-                ids = re.findall(r'^\[memory_event id="((?:event|scene):[^"\n]+)"\]$', context, re.M)
         elif role == "assistant" and kind == "历史" and previous and "\n工具调用\n" not in text:
             _, reply = unpack_text(text)
             if reply.strip():

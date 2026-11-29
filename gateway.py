@@ -22,6 +22,7 @@ from usage_ledger import UsageCall
 import aru_mcp_arguments
 import aru_persona_delivery
 import aru_native_tools
+from aru_recall_context import is_aru_environment
 import hindsight_gateway as hindsight
 import serein_gateway as serein
 from starlette.applications import Starlette
@@ -163,25 +164,6 @@ def is_bridge_message(text):
         and lines[-1] == "external_input_end"
         and lines[4].lstrip().startswith((STATE_HEADING, f"【此刻，{COLLABORATOR}的身体状态】", "【心潮】", "【小屋桥·"))
     )
-
-
-def is_aru_environment(message):
-    if message.get("role") != "user":
-        return False
-    content = message.get("content")
-    if isinstance(content, list) and len(content) == 1:
-        part = content[0]
-        if isinstance(part, dict) and part.get("type") in ("text", "input_text"):
-            content = part.get("text")
-    if not isinstance(content, str) or not content.lstrip().startswith("<environment>"):
-        return False
-    lines = content.strip().splitlines()
-    if (len(lines) < 3 or lines[0] != "<environment>" or lines[-1] != "</environment>"
-            or "</environment>" in content.strip()[:-len("</environment>")]):
-        return False
-    # Aru can put the current message time before its feature or identity header.
-    header = lines[2] if lines[1].startswith("runtime.current_message_time:") else lines[1]
-    return header.startswith(("aru.feature_slice:", "collaborator.identity:"))
 
 
 def is_external_wake(text):
@@ -699,6 +681,18 @@ async def organize(req: Request):
     return await chat(req, organizer=True)
 
 
+def attach_recall(body, context, state_index):
+    # Identify the authored input after tool projection, before adding recall to
+    # the model-facing copy. Neither tool discovery nor recall searches this copy.
+    messages = body["messages"]
+    index = last_user_index(messages)
+    state = index - 1 if state_index is not None and index is not None else None
+    outgoing = serein.inject(messages, context, index)
+    if outgoing is messages:
+        return body, index, state
+    return {**body, "messages": outgoing}, index + len(outgoing) - len(messages), state
+
+
 async def chat(req: Request, *, organizer=False):
     if not authorized(req):
         return failure(401, "Invalid gateway key.")
@@ -762,6 +756,7 @@ async def chat(req: Request, *, organizer=False):
         unwrap_selected_wakes(messages)
     completed = OrganizerResult(db, body) if organizer else Completion(db, turn, body)
     client = req.app.state.client
+    serein_context = ""
     recall_status = "本轮未发起检索"
     if recall_query is not None:
         memories, recall_status = await hindsight.recall(client, recall_query)
@@ -775,10 +770,7 @@ async def chat(req: Request, *, organizer=False):
                                        "source_changes":changes,"source_window":source_window}
             original_ready = await serein.received(client,db,completed.serein_record)
         if original_ready:
-            memories, recall_status = await serein.recall(client, recent, turn[1])
-            if memories:
-                messages = serein.inject(messages, memories, user_index)
-                body = {**body, "messages": messages}
+            serein_context, recall_status = await serein.recall(client, recent, turn[1])
         else:
             recall_status = "原话待确认，本轮未检索"
     provider = "Hindsight" if hindsight.ENABLED else ("Serein" if use_serein else "")
@@ -789,10 +781,7 @@ async def chat(req: Request, *, organizer=False):
             body, MCP_CATALOG, is_aru_environment, as_text, response_tools=permitted)
     except aru_native_tools.UnavailableToolChoice as exc:
         return failure(400, str(exc))
-    # Projection can omit redacted historical call/receipt pairs. The attached
-    # state, when present, still immediately precedes the current user message.
-    audit_index = last_user_index(outbound["messages"])
-    audit_state = audit_index - 1 if state_index is not None and audit_index is not None else None
+    outbound, audit_index, audit_state = attach_recall(outbound, serein_context, state_index)
     sent_at = time.time()
     try:
         upstream = await client.send(
@@ -810,7 +799,8 @@ async def chat(req: Request, *, organizer=False):
                 retry_body = None
             if retry_body is not None and len(retry_tools) < len(projected):
                 await upstream.aclose()
-                outbound, projected = retry_body, retry_tools
+                projected = retry_tools
+                outbound, audit_index, audit_state = attach_recall(retry_body, serein_context, state_index)
                 upstream = await client.send(client.build_request(
                     "POST", CHAT + "/chat/completions", headers=bearer(key), json=outbound), stream=True)
                 audit_suffix += " · 工具目录超过上游限制，已按单项工具重试"

@@ -36,7 +36,10 @@ def readable_content(message):
 
 
 def request_messages(messages, index, state_index):
+    from aru_recall_context import environment_text, recall_field, turn_environment
+
     entries = []
+    env_index = turn_environment(messages, index)
     for i, message in enumerate(messages):
         role = message.get("role")
         role = role if isinstance(role, str) else "未知角色"
@@ -48,6 +51,8 @@ def request_messages(messages, index, state_index):
             kind = "历史"
         else:
             kind = "本轮" if i == index else "本轮续接"
+        if i == env_index and recall_field(environment_text(message)):
+            kind = "本轮环境"
         if i == state_index:
             kind += " · 网关已附加协作者状态"
         if message.get("name"):

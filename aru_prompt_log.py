@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 
 from starlette.responses import HTMLResponse
 from prompt_audit import CONTEXT_END, CONTEXT_PREFIX, PAGE_SIZE, page_records, split_context
+from aru_recall_context import recalled_context
 from usage_ledger import KINDS, summary
 
 BEIJING = timezone(timedelta(hours=8))
@@ -88,14 +89,14 @@ def compact_log(record_id):
     except (OSError, ValueError, sqlite3.Error):
         return HTMLResponse("日志暂时无法读取", status_code=503, headers=HEADERS)
 
-    dialogue, context = [], ""
+    dialogue, context = [], recalled_context(entries, split_context)
     for pos, role, kind, text in entries:
         if role not in ("user", "assistant") or kind.startswith("请求指令"):
             continue
         if role == "user":
-            block, text = split_context(text)
-            if kind.split(" · ", 1)[0] == "本轮":
-                context = block
+            if kind.split(" · ", 1)[0] == "本轮环境":
+                continue
+            _, text = split_context(text)
             if text.lstrip().startswith(("<environment>", "External event data,", "【外部唤醒】", "[external_wake]")):
                 continue
         else:

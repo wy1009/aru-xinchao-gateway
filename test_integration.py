@@ -151,6 +151,11 @@ class GatewayIntegration(unittest.IsolatedAsyncioTestCase):
         def provider(req):
             body = json.loads(req.content)
             self.assertNotIn("invokeMCPTool", json.dumps(body))
+            from aru_recall_context import environment_text, recall_field
+            blocks = [recall_field(environment_text(m)) for m in body["messages"]]
+            self.assertEqual([block for block in blocks if block], ["recalled event"])
+            self.assertEqual(sum(m["role"] == "user" and m["content"].startswith("<environment>")
+                                 for m in body["messages"]), 1)
             sent.append([tool["function"]["name"] for tool in body["tools"]])
             if len(sent) == 1:
                 return httpx.Response(400, text="too many tools")
@@ -164,7 +169,9 @@ class GatewayIntegration(unittest.IsolatedAsyncioTestCase):
             for name, value in dict(DB=path, MIND_ENABLED=False, CHAT_MEMORY_IMPORT=False,
                                     MCP_CATALOG=catalog).items():
                 stack.enter_context(patch.object(gateway, name, value))
-            stack.enter_context(patch.object(gateway.serein, "ENABLED", False))
+            stack.enter_context(patch.object(gateway.serein, "ENABLED", True))
+            stack.enter_context(patch.object(gateway.serein, "LIVE_CAPTURE", False))
+            stack.enter_context(patch.object(gateway.serein, "recall", return_value=("recalled event", "ok")))
             stack.enter_context(patch.object(gateway.hindsight, "ENABLED", False))
             stack.enter_context(patch.object(gateway, "log_request", return_value=None))
             stack.enter_context(patch.dict(os.environ, NIAN_CLIENT_SHA256=hashlib.sha256(b"fixture").hexdigest(),

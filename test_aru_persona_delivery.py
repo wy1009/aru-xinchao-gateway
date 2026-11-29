@@ -34,7 +34,7 @@ class PersonaDelivery(unittest.IsolatedAsyncioTestCase):
                 (0, "tool_calls", True, True), (1, "stop", False, False),
                 (2, "length", True, False), (3, "stop", True, False),
             ]:
-                ref = prompt_audit.log_request(directory, messages, 2, None, time.time(), "ok")
+                ref = prompt_audit.log_request(directory, messages, 3, None, time.time(), "ok")
                 audit = gateway.ReplyAudit(directory, ref, turn, wake)
                 reply = {"content": "my answer", "reasoning_content":"hidden reasoning"}
                 if has_tools:
