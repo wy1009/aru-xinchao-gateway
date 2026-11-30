@@ -11,6 +11,8 @@ import aru_mcp_arguments as dsml
 import aru_material_edits as materials
 
 DISPATCH = "invokeMCPTool"
+CONTRACT_READ = "readMCPTool"
+HIDDEN_FUNCTIONS = {DISPATCH, CONTRACT_READ}
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 HANDLE = re.compile(r"mcp__[A-Za-z0-9_-]+__[A-Fa-f0-9]{32}")
 
@@ -57,6 +59,37 @@ class UnavailableToolChoice(ValueError):
     pass
 
 
+class HiddenToolCall(ValueError):
+    pass
+
+
+def contract_read_fallback(incoming, outbound):
+    """A stale read may safely list services only when that list is callable on this request."""
+    def has(tools, name):
+        return any(isinstance(t, dict) and isinstance(t.get("function"), dict) and t["function"].get("name") == name
+                   for t in tools or ())
+
+    if not has(incoming.get("tools"), CONTRACT_READ):
+        return None
+    list_name = "listMCPTools"
+    if not has(outbound.get("tools"), list_name):
+        return False
+    choice = outbound.get("tool_choice")
+    if isinstance(choice, dict):
+        if choice.get("type") == "allowed_tools":
+            return has(choice.get("allowed_tools", choice).get("tools"), list_name)
+        return has([choice], list_name)
+    return choice != "none"
+
+
+def replacement_name(name, list_allowed):
+    if name == CONTRACT_READ:
+        if not list_allowed:
+            raise HiddenToolCall("The model requested an unavailable discovery tool.")
+        return "listMCPTools"
+    return DISPATCH
+
+
 def project(body, catalog, is_environment, as_text, *, single_tool=False, response_tools=None):
     tools = body.get("tools") or []
     if not isinstance(tools, list) or any(not isinstance(t, dict) for t in tools):
@@ -66,11 +99,12 @@ def project(body, catalog, is_environment, as_text, *, single_tool=False, respon
     messages = body["messages"]
     environments = [i for i, msg in enumerate(messages) if is_environment(msg)]
     choice = body.get("tool_choice")
-    if isinstance(choice, dict) and (choice.get("function") or {}).get("name") == DISPATCH:
+    if isinstance(choice, dict) and (choice.get("function") or {}).get("name") in HIDDEN_FUNCTIONS:
         raise UnavailableToolChoice("Select an individual MCP function or use automatic tool choice.")
-    if DISPATCH not in originals and not environments and not isinstance(choice, dict):
+    if HIDDEN_FUNCTIONS.isdisjoint(originals) and not environments and not isinstance(choice, dict):
         if any(msg.get("role") == "tool" for msg in messages):
-            return {**body, "messages": provider_history(messages, {}, catalog, {})}, {}
+            history = provider_history(messages, {}, catalog, {})
+            return {**body, "messages": compact_dispatch_history(history)}, {}
         return body, {}
 
     # Only the latest client environment can authorize projection. Older prompts
@@ -100,7 +134,7 @@ def project(body, catalog, is_environment, as_text, *, single_tool=False, respon
         elif msg.get("role") == "assistant":
             for call in msg.get("tool_calls") or ():
                 fn = call.get("function") if isinstance(call, dict) else None
-                if isinstance(fn, dict) and fn.get("name") in ("listMCPTools", "readMCPTool") and call.get("id"):
+                if isinstance(fn, dict) and fn.get("name") in ("listMCPTools", CONTRACT_READ) and call.get("id"):
                     pending[call["id"]] = fn
         elif msg.get("role") == "tool":
             fn = pending.pop(msg.get("tool_call_id"), None)
@@ -124,6 +158,7 @@ def project(body, catalog, is_environment, as_text, *, single_tool=False, respon
 
     material_reads = {}  # Shared only by tool adapters for this one provider request.
     projected = {}
+    listed = {}
     for service in catalog:
         name = service["server"]
         if name not in active:
@@ -142,6 +177,8 @@ def project(body, catalog, is_environment, as_text, *, single_tool=False, respon
             # Local reply validation only; these schemas do not enter the provider request.
             if response_tools is not None:
                 response_tools[fn["name"]] = tool
+            if tool["alias"] in wanted:
+                listed[tool["alias"]] = fn
             if single_tool:
                 expose = tool["alias"] == last_read
             else:
@@ -173,13 +210,13 @@ def project(body, catalog, is_environment, as_text, *, single_tool=False, respon
     for tool in tools:
         fn = tool.get("function")
         name = fn.get("name") if isinstance(fn, dict) else None
-        if name == DISPATCH:
+        if name in HIDDEN_FUNCTIONS:
             continue
         if name in DISCOVERY_HELP:
             tool = {**tool, "function": {**fn, "description": DISCOVERY_HELP[name]}}
         visible.append(tool)
     visible.extend({"type": "function", "function": t["function"]} for t in projected.values())
-    history = provider_history(messages, projected, catalog, material_reads)
+    history = provider_history(messages, listed, catalog, material_reads, compact=single_tool)
     for idx in environments:
         history[idx] = provider_environment(history[idx], {} if choice == "none" else originals, single_tool, len(projected))
 
@@ -187,7 +224,7 @@ def project(body, catalog, is_environment, as_text, *, single_tool=False, respon
     if isinstance(choice, dict) and choice.get("type") == "allowed_tools":
         limit = choice.get("allowed_tools", choice)
         permitted = [tool for tool in limit.get("tools", [])
-                     if (tool.get("function") or {}).get("name") != DISPATCH]
+                     if (tool.get("function") or {}).get("name") not in HIDDEN_FUNCTIONS]
         if permitted:
             limit = {**limit, "tools": permitted}
             out["tool_choice"] = {**choice, "allowed_tools": limit} if "allowed_tools" in choice else limit
@@ -208,7 +245,6 @@ def project(body, catalog, is_environment, as_text, *, single_tool=False, respon
 
 DISCOVERY_HELP = {
     "listMCPTools": "不带参数时列出服务。选定服务后用 server 列出它的工具；回执里 call_as 是下一步可直接调用的函数名。",
-    "readMCPTool": "把工具目录条目的 tool 原样传入，读取并展开该方法。下一步按回执的 call_as 调用。",
 }
 
 
@@ -216,16 +252,13 @@ def provider_environment(message, originals, single_tool, expanded_count):
     steps = [f"本轮已展开 {expanded_count} 个外部方法。"]
     if "listMCPTools" in originals:
         steps.append("已知准确的独立函数名和业务参数时，可直接发起工具调用。需要确认名称或参数时，用 listMCPTools 的 server 参数打开目标服务。")
-    if "readMCPTool" in originals:
-        steps.append("已有目录条目的完整 tool 标识时，可直接用 readMCPTool 单独展开。标识从目录照抄。")
         if single_tool:
-            steps.append("本次目录过大，请只展开所需的一项。")
-        steps.append("遇到工具名或参数错误，请查目录后按回执调用。")
+            steps.append("本次工具列表已精简。按服务目录里的 call_as 和参数直接调用。")
     steps.append("方法已在本轮 tools 时，直接用独立函数名填业务参数。")
 
     def update(match):
         header = match[0].split("。", 1)[0]
-        if DISPATCH in header:
+        if any(name in header for name in HIDDEN_FUNCTIONS):
             header = "mcp.tools: MCP 工具目录"
         return header + "。" + "".join(steps)
 
@@ -246,9 +279,8 @@ def exceeds_provider_limit(raw):
         "maximum context", "context size", "context_length_exceeded", "工具数量超过"))
 
 
-def provider_history(messages, projected, catalog, material_reads):
+def provider_history(messages, listed, catalog, material_reads, *, compact=False):
     by_alias = {t["alias"]: t["function"]["name"] for service in catalog for t in service["tools"]}
-    current = {t["alias"]: name for name, t in projected.items()}
     renamed, discovery, history = {}, {}, []
     read_calls = {}
     for msg in messages:
@@ -288,14 +320,15 @@ def provider_history(messages, projected, catalog, material_reads):
                     receipt["usage"] = "这是服务目录。选所需服务，调用该行的 next_call，取得工具目录。"
                 elif method == "listMCPTools" and kind == "mcp_tool_directory" and isinstance(receipt.get("items"), list):
                     for item in receipt["items"]:
-                        if isinstance(item, dict) and isinstance(item.get("tool"), str) and item["tool"] in current:
-                            item["call_as"] = current[item["tool"]]
-                    receipt["usage"] = "直接调用已列入本轮 tools 的 call_as。需要单项参数定义时，将该行的 tool 原样交给 readMCPTool。"
-                elif method == "readMCPTool" and kind == "mcp_tool_contract" and isinstance(receipt.get("tool"), str) and receipt["tool"] in current:
-                    receipt["call_as"] = current[receipt["tool"]]
-                    receipt["usage"] = "直接调用 call_as，只填写业务参数。"
-                elif method == "readMCPTool" and isinstance(receipt.get("error"), dict) and receipt["error"].get("code") == "readMCPTool.not_found":
-                    receipt["usage"] = "工具标识未找到。用 listMCPTools 的 server 参数列出目标服务，再照抄对应行的 tool 或调用已展开的 call_as。"
+                        if isinstance(item, dict) and isinstance(item.get("tool"), str) and item["tool"] in listed:
+                            fn = listed[item.pop("tool")]
+                            item["call_as"] = fn["name"]
+                            if compact:
+                                schema = fn["parameters"]
+                                item["parameters"] = {k: v.get("type", "any") if isinstance(v, dict) else "any"
+                                                      for k, v in schema.get("properties", {}).items()}
+                                item["required"] = schema.get("required", [])
+                    receipt["usage"] = "直接调用所需条目的 call_as，填写业务参数。"
                 else:
                     receipt = None
                 if receipt is not None:
@@ -312,7 +345,7 @@ EXCLUDED_RESULT = "[This tool result was excluded by the user. Its original cont
 
 
 def compact_dispatch_history(messages):
-    """Omit matched redactions and summarize confirmed rejections in the provider copy only."""
+    """Hide obsolete lookups and paired redactions, and summarize confirmed dispatch rejections."""
     simplified = []
     i = 0
     while i < len(messages):
@@ -334,10 +367,16 @@ def compact_dispatch_history(messages):
         omitted = set()
         rejected = False
         for call in calls:
-            if not isinstance(call, dict) or (call.get("function") or {}).get("name") != DISPATCH:
+            if not isinstance(call, dict):
                 continue
             ident = call.get("id")
             if not ident or ident not in by_id:
+                continue
+            name = (call.get("function") or {}).get("name")
+            if name == CONTRACT_READ:
+                omitted.add(ident)
+                continue
+            if name != DISPATCH:
                 continue
             result = by_id[ident].get("content")
             if result == EXCLUDED_RESULT and parse(call["function"].get("arguments")) == {}:
@@ -451,13 +490,17 @@ def outbound_arguments(name, raw, complete, projected, permitted):
     return None
 
 
-def restore(chunk, projected, permitted=None):
+def restore(chunk, projected, permitted=None, *, list_allowed=None):
     changed = False
     permitted = permitted or {}
     for choice in chunk.get("choices") or ():
         complete = choice.get("finish_reason") in ("stop", "tool_calls", "function_call")
         for _, fn in dsml.functions_in_choice(choice, "message"):
             name = fn.get("name")
+            if name == CONTRACT_READ and list_allowed is not None:
+                fn.update(name=replacement_name(name, list_allowed), arguments="{}")
+                changed = True
+                continue
             if name != DISPATCH and name not in projected and name not in permitted:
                 continue
             args = outbound_arguments(name, fn.get("arguments"), complete, projected, permitted)
@@ -469,11 +512,14 @@ def restore(chunk, projected, permitted=None):
 
 class StreamCalls:
     """Assemble MCP arguments per choice and call; let ordinary text and other tools stream."""
-    def __init__(self, projected, dispatcher_schemas=None, permitted=None):
+    def __init__(self, projected, dispatcher_schemas=None, permitted=None, *, list_allowed=None):
         self.tools = projected
         self.permitted = permitted or {}
         self.dispatcher_schemas = dispatcher_schemas
         self.names = set(projected) | self.permitted.keys()
+        self.list_allowed = list_allowed
+        if list_allowed is not None:
+            self.names.add(CONTRACT_READ)
         if dispatcher_schemas is not None or self.permitted:
             self.names.add(DISPATCH)
         self.calls = {}
@@ -502,7 +548,7 @@ class StreamCalls:
                     name = state["name"]
                     if name in self.names and (args or reason or not any(s != name and s.startswith(name) for s in self.names)):
                         state["mode"] = "projected"
-                        fn["name"] = DISPATCH
+                        fn["name"] = replacement_name(name, self.list_allowed)
                     elif not any(s.startswith(name) for s in self.names):
                         state["mode"] = "passthrough"
                         if old_name or len(state["args"]) > (args is not None):
@@ -533,7 +579,11 @@ class StreamCalls:
                     args = "".join(state["args"])
                     if name in self.names:
                         if state["mode"] == "pending":
-                            fn["name"] = DISPATCH
+                            fn["name"] = replacement_name(name, self.list_allowed)
+                        if name == CONTRACT_READ:
+                            fn["arguments"] = "{}"
+                            changed = True
+                            continue
                         complete = reason in ("stop", "tool_calls", "function_call")
                         result = outbound_arguments(name, args, complete, self.tools, self.permitted)
                         if result is None and name == DISPATCH and complete:
@@ -547,8 +597,8 @@ class StreamCalls:
         return changed
 
 
-async def stream_lines(lines, projected, dispatcher_schemas=None, permitted=None):
-    adapter = StreamCalls(projected, dispatcher_schemas, permitted)
+async def stream_lines(lines, projected, dispatcher_schemas=None, permitted=None, *, list_allowed=None):
+    adapter = StreamCalls(projected, dispatcher_schemas, permitted, list_allowed=list_allowed)
     frame = []
     async for line in lines:
         if line:

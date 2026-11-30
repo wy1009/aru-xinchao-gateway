@@ -186,9 +186,9 @@ class GatewayIntegration(unittest.IsolatedAsyncioTestCase):
                 first_turn = await phone.post("/v1/chat/completions", json=fresh)
             response.raise_for_status()
             first_turn.raise_for_status()
-            self.assertEqual(sent[0], ["local", "listMCPTools", "readMCPTool", "serein_search", "serein_list"])
+            self.assertEqual(sent[0], ["local", "listMCPTools", "serein_search", "serein_list"])
             self.assertEqual(sent[1], sent[0][:-1])
-            self.assertEqual(sent[2], ["local", "listMCPTools", "readMCPTool"])
+            self.assertEqual(sent[2], ["local", "listMCPTools"])
             tc = response.json()["choices"][0]["message"]["tool_calls"][0]
             self.assertEqual(first_turn.json()["choices"][0]["message"]["tool_calls"][0], tc)
             self.assertEqual((tc["id"], tc["function"]["name"]), ("call42", "invokeMCPTool"))

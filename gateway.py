@@ -584,14 +584,15 @@ class OrganizerResult(VisibleChoices):
             )
 
 
-async def relay(upstream, completed, audit=None, meter=None, *, fix_mcp=False, projected=None, permitted=None):
+async def relay(upstream, completed, audit=None, meter=None, *, fix_mcp=False, projected=None, permitted=None, list_allowed=None):
     # OpenAI SSE events are UTF-8. Preserve their fields, including usage and tool-call deltas.
     data = []
     done = False
     try:
         lines = upstream.aiter_lines()
-        if projected or fix_mcp or permitted:
-            lines = aru_native_tools.stream_lines(lines, projected or {}, MCP_SCHEMAS if fix_mcp else None, permitted)
+        if projected or fix_mcp or permitted or list_allowed is not None:
+            lines = aru_native_tools.stream_lines(lines, projected or {}, MCP_SCHEMAS if fix_mcp else None,
+                                                  permitted, list_allowed=list_allowed)
         async for line in lines:
             if line.startswith("data:"):
                 data.append(line[5:].lstrip(" "))
@@ -620,6 +621,11 @@ async def relay(upstream, completed, audit=None, meter=None, *, fix_mcp=False, p
         # Some compatible providers end cleanly after their terminal choice.
         if not done and not data:
             completed.save()
+    except aru_native_tools.HiddenToolCall as exc:
+        if audit is not None:
+            audit.invalid = True
+        yield ("data: " + json.dumps({"error": {"message": str(exc), "type": "invalid_tool_call"}})
+               + "\n\ndata: [DONE]\n\n").encode()
     except BaseException:
         if audit is not None:
             audit.invalid = True
@@ -803,7 +809,7 @@ async def chat(req: Request, *, organizer=False):
                 outbound, audit_index, audit_state = attach_recall(retry_body, serein_context, state_index)
                 upstream = await client.send(client.build_request(
                     "POST", CHAT + "/chat/completions", headers=bearer(key), json=outbound), stream=True)
-                audit_suffix += " · 工具目录超过上游限制，已按单项工具重试"
+                audit_suffix += " · 工具目录超过上游限制，已按精简列表重试"
     except httpx.HTTPError:
         if not organizer:
             await asyncio.to_thread(log_request, DB.parent / "prompt-audit", outbound["messages"],
@@ -819,11 +825,13 @@ async def chat(req: Request, *, organizer=False):
     meter = UsageCall(DB.parent / "prompt-audit", "organizer" if organizer else "chat",
                       CHAT, upstream_model, body.get("n") or 1) if upstream.is_success else None
     fix_mcp = not organizer and aru_mcp_arguments.advertised(body)
+    list_allowed = None if organizer else aru_native_tools.contract_read_fallback(body, outbound)
     if upstream.is_success and upstream.headers.get("content-type", "").startswith(
         "text/event-stream"
     ):
         return StreamingResponse(
-            relay(upstream, completed, audit, meter, fix_mcp=fix_mcp, projected=projected, permitted=permitted),
+            relay(upstream, completed, audit, meter, fix_mcp=fix_mcp, projected=projected, permitted=permitted,
+                  list_allowed=list_allowed),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
         )
@@ -832,7 +840,11 @@ async def chat(req: Request, *, organizer=False):
         if upstream.is_success:
             chunk = json.loads(raw)
             repaired = fix_mcp and aru_mcp_arguments.repair([chunk], "message", MCP_SCHEMAS)
-            translated = (projected or permitted) and aru_native_tools.restore(chunk, projected, permitted)
+            try:
+                translated = (projected or permitted or list_allowed is not None) and aru_native_tools.restore(
+                    chunk, projected, permitted, list_allowed=list_allowed)
+            except aru_native_tools.HiddenToolCall as exc:
+                return failure(502, str(exc))
             if repaired or translated:
                 raw = json.dumps(chunk, ensure_ascii=False, separators=(",", ":")).encode()
             meter.observe(chunk)

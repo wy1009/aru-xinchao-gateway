@@ -24,7 +24,7 @@ def call(name, args, identity):
 
 
 def env(roster="Serein(2)"):
-    text = "<environment>\naru.feature_slice: 1\nmcp.tools: 本轮 MCP 目录包含 1 个服务：" + roster + "。本轮可调用 invokeMCPTool。\n</environment>"
+    text = "<environment>\naru.feature_slice: 1\nmcp.tools: 本轮 MCP 目录包含 1 个服务：" + roster + "。本轮可调用 readMCPTool。本轮可调用 invokeMCPTool。\n</environment>"
     return {"role": "user", "content": text}
 
 
@@ -55,7 +55,7 @@ class NativeTools(unittest.TestCase):
         before = copy.deepcopy(self.body)
         out, mapping = self.project()
         self.assertEqual(set(mapping), {"serein_search", "serein_list"})
-        self.assertEqual([t["function"]["name"] for t in out["tools"]], ["local", "listMCPTools", "readMCPTool", "serein_search", "serein_list"])
+        self.assertEqual([t["function"]["name"] for t in out["tools"]], ["local", "listMCPTools", "serein_search", "serein_list"])
         self.assertEqual(out["messages"][0]["tool_calls"][0]["function"]["name"], fn)
         self.assertEqual(out["messages"][1]["name"], fn)
         self.assertNotIn(native.DISPATCH, out["messages"][-1]["content"])
@@ -112,7 +112,7 @@ class NativeTools(unittest.TestCase):
         self.body["messages"]=[env()]
         out,mapping=self.project()
         self.assertFalse(mapping)
-        self.assertEqual([t["function"]["name"] for t in out["tools"]], ["local","listMCPTools","readMCPTool"])
+        self.assertEqual([t["function"]["name"] for t in out["tools"]], ["local","listMCPTools"])
         self.assertIn("Serein(2)", out["messages"][0]["content"])
         self.body["messages"]=[env("new(7)")]
         out, mapping = self.project()
@@ -151,6 +151,64 @@ class NativeTools(unittest.TestCase):
         out, mapping = self.project()
         self.assertEqual(set(mapping), {"serein_search"})
         self.assertNotIn(native.DISPATCH, json.dumps(out))
+
+    def test_failed_contract_lookup_is_hidden_without_disturbing_parallel_calls(self):
+        stale = call("readMCPTool", '{"tool":"stale"}', "old")
+        local = call("local", "{}", "keep")
+        authored = {"role":"user", "content":"readMCPTool 是什么？"}
+        self.body["messages"][:0] = [
+            authored, {"role":"assistant","content":"查一下。","tool_calls":[stale, local]},
+            {"role":"tool","tool_call_id":"keep","content":"ok"},
+            {"role":"tool","tool_call_id":"old","content":'{"error":{"code":"readMCPTool.not_found"}}'}]
+        out, _ = self.project()
+        self.assertEqual(out["messages"][0], authored)
+        self.assertEqual(out["messages"][1]["tool_calls"], [local])
+        self.assertEqual(out["messages"][1]["content"], "查一下。")
+        self.assertEqual(out["messages"][2]["tool_call_id"], "keep")
+        self.assertNotIn("readMCPTool", json.dumps(out["messages"][1:] + out["tools"]))
+
+    def test_compact_directory_preserves_method_and_parameters_without_lookup(self):
+        allowed = {}
+        out, shown = native.project(self.body, self.catalog, is_aru_environment, as_text,
+                                    single_tool=True, response_tools=allowed)
+        self.assertFalse(shown)
+        self.assertNotIn("readMCPTool", json.dumps(out))
+        item = json.loads(out["messages"][2]["content"])["items"][0]
+        self.assertEqual(item, {"call_as":"serein_search","parameters":{"query":"string"},"required":["query"]})
+        self.assertIn(item["call_as"], allowed)
+
+    def test_hidden_read_fallback_honors_actual_tool_choice(self):
+        self.body["tool_choice"] = {"type":"function","function":{"name":"readMCPTool"}}
+        with self.assertRaises(native.UnavailableToolChoice):
+            self.project()
+        tc = call("readMCPTool", '{"tool":"stale"}', "old")
+        response = {"choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[tc]}}]}
+        for choice, expected in (("auto", True), ("none", False),
+                ({"type":"allowed_tools","allowed_tools":{"tools":[builtin("local"), builtin("readMCPTool")]}}, False)):
+            self.body["tool_choice"] = choice
+            out, _ = self.project()
+            self.assertNotIn("readMCPTool", json.dumps(out))
+            self.assertIs(native.contract_read_fallback(self.body, out), expected)
+        with self.assertRaises(native.HiddenToolCall):
+            native.restore(response, {}, list_allowed=False)
+        self.assertTrue(native.restore(response, {}, list_allowed=True))
+        self.assertEqual(tc, call("listMCPTools", "{}", "old"))
+        self.assertIsNone(native.contract_read_fallback({"tools":[builtin("local")]}, out))
+
+    def test_stale_streamed_read_becomes_service_list(self):
+        adapter = native.StreamCalls({}, list_allowed=True)
+        first = {"index":0, **call("readMCP", "", "old")}
+        local = {"index":1, **call("local", "{}", "untouched")}
+        adapter.apply({"choices":[{"delta":{"tool_calls":[first, local]}}]})
+        self.assertEqual(first["id"], "old")
+        self.assertNotIn("name", first["function"])
+        self.assertEqual(local["function"], {"name":"local","arguments":"{}"})
+        rest = {"index":0,"function":{"name":"Tool","arguments":'{"tool":"stale"}'}}
+        adapter.apply({"choices":[{"delta":{"tool_calls":[rest]}}]})
+        self.assertEqual(rest["function"], {"name":"listMCPTools"})
+        final = {}
+        adapter.apply({"choices":[{"delta":final,"finish_reason":"tool_calls"}]})
+        self.assertEqual(final["tool_calls"], [{"index":0,"function":{"arguments":"{}"}}])
 
     def test_wrapper_only_missing_roster_and_required_choices(self):
         body = {"messages":[{"role":"user","content":"invokeMCPTool 是什么？"}],
@@ -217,7 +275,8 @@ class NativeTools(unittest.TestCase):
             {"role":"tool","tool_call_id":"r","content":json.dumps(contract)}]
         out, tools = self.project()
         self.assertEqual(set(tools), {"serein_search"})
-        self.assertEqual(json.loads(out["messages"][-1]["content"])["call_as"], "serein_search")
+        self.assertNotIn(native.CONTRACT_READ, json.dumps(out))
+        self.assertFalse(any(m.get("tool_call_id") == "r" for m in out["messages"]))
         self.assertIn("已展开 1 个", out["messages"][2]["content"])
 
     def test_known_call_without_sending_schemas(self):
