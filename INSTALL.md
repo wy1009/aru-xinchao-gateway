@@ -91,6 +91,8 @@ Serein 上游仓库为 `https://github.com/Yinglianchun/Serein`，使用提交 `
 
 本实例在 Serein 包目录以 `-p1` 应用 `scripts/serein-chitchat-recall.patch`。闲聊、当下情境、亲近和技术闲聊四类消息继续参与候选检索与重排。升级 Serein 时需核对此处路由。登录 `/aru-backup/xinchao-log?feed=recall` 可查看最近十次请求的实际记忆注入，每次最多显示十条聊天消息，正文默认折叠。
 
+在同一包目录以 `-p1` 应用 `scripts/serein-entity-rerank.patch` 并重启 Serein。此补丁调整硅基流动 Qwen3 文本重排器的提示词。消息与候选记忆提到同一具体人物、宠物或其他对象时，即使讲的是不同经历，也应判为相关。事件和资料仍按各自的分数门槛和条数上限返回。
+
 服务状态可在服务器上查看。
 
 ```sh
