@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createDecipheriv, randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -57,4 +58,42 @@ test('distinct notifications with identical text can wake twice; retries reuse t
   await deliver(null, { ...wake });
   assert.equal(ids[0], ids[1]);
   assert.notEqual(ids[0], ids[2]);
+});
+
+test('the wake stream filters public team notices before delivery', {
+  skip: process.env.LETO_BRIDGE_MODULE ? false : 'set LETO_BRIDGE_MODULE to the patched upstream bridge.mjs',
+}, async t => {
+  const { run } = await import(process.env.LETO_BRIDGE_MODULE);
+  const footer = '这是发给所有人的公告（你的搭子也同时收到了），只读、不用回复。';
+  const notice = '[Leto·官方通知] 小馆开张啦\n' + footer;
+  const inputs = [
+    { kind: 'team_notice', message: notice },
+    { kind: 'team_notice', message: '[Leto·官方通知] 另一条公告\r\n' + footer },
+    { kind: 'mention', message: notice },
+    { kind: 'team_notice', message: '[Leto·官方通知] 你的账号需要确认。' },
+    { kind: 'friend', message: '有人申请加你为好友。' },
+  ];
+  const sse = (event, value) => `event: ${event}\ndata: ${JSON.stringify(value)}\n\n`;
+  const server = createServer((req, res) => {
+    if (req.url === '/mcp') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ result: { content: [{ type: 'text', text: '[]' }] } }));
+    } else if (req.url === '/api/machine-events/stream') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.end(sse('connected', { version: 1 }) + inputs.map(wake =>
+        sse('wake', { reason: 'leto_wake', ...wake })).join(''));
+    } else {
+      res.writeHead(404).end();
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  const delivered = [];
+  const logs = [];
+  await assert.rejects(run({
+    base: `http://127.0.0.1:${server.address().port}`, token: 'test', injector: { executable: 'unused' },
+  }, { log: line => logs.push(line), deliver: async (_, wake) => delivered.push(wake.message) }), /EOF/);
+  assert.deepEqual(delivered, inputs.slice(2).map(wake => wake.message));
+  assert.equal(logs.filter(line => line === '已过滤 Leto 全站只读公告').length, 2);
+  assert.equal(logs.filter(line => line === '已投递 team_notice').length, 1);
 });

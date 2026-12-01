@@ -1,0 +1,11 @@
+--- a/bridge.mjs
++++ b/bridge.mjs
+@@ -213,4 +213,8 @@
+       if (id && seen.has(id)) continue;
+       if (id) seen.add(id);
++      if (wake.kind === "team_notice" && /^这是发给所有人的公告[^\r\n]*只读/mu.test(wake.message)) {
++        log("已过滤 Leto 全站只读公告");
++        continue;
++      }
+       log(`收到 ${label}`); // 只记类型和编号，不记正文
+       enqueue(label, { reason: wake.reason, message: wake.message }, wake.expires_at);
