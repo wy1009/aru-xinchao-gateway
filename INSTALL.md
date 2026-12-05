@@ -79,6 +79,8 @@ Serein 上游仓库为 `https://github.com/Yinglianchun/Serein`，使用提交 `
 官方 Web 前端以 `SEREIN_BASE_PATH=/__serein/` 构建。将 `aru_serein_web_auth.mjs` 放入 Web 的 `server/` 目录，把 `server/gateway.mjs` 中 `requireWebAuth` 的导入路径从 `./webAuth.mjs` 改为 `./aru_serein_web_auth.mjs`，再应用 `scripts/serein-browser-session.patch`。将 `aru_browser_sessions.py` 与 `aru_portal.py` 一起部署到备份服务。两个 HTTPS 网页共用 30 天的浏览器会话，服务端在备份状态目录中保存随机凭证的摘要和到期时间。Caddy 将 `/__serein/*` 原样转给
 `gushou-serein-web.service`（本机 18217）。备份密码更换时一并重启该服务，以重新加载凭据。
 
+如果同一主机的北极星下载页使用同一工作区账号，可为备份服务开启 `ARU_POLARIS_DOWNLOAD_SESSION=1`，再按北极星仓库 `tools/client-downloads/README.md` 配置下载页。已有会话经过 `/aru-backup/polaris-download-login` 后可继续使用剩余有效期。
+
 顾守以手动上传的完整 `.polarisarchive` 为原话来源。`gushou-serein-sync.timer` 检查已完成的上传，按会话和备份消息 ID 校正新增、修改、删除及排除，只导入顾守获准会话的聊天原文。服务器上的 `/etc/gushou-serein/.backup-only` 使桥接服务拒绝实时原话，启用备份校正。网关设置 `NIAN_SEREIN_LIVE_CAPTURE=0`，普通聊天仍可召回已整理的事件。
 
 原话正文被确认改写后，下一轮会针对新版重新归线、判断和撰写事件，即便先前曾跳过该句、当前只有一条待处理的用户消息。整理器会看到修订消息的编号和当前有效的相邻原话。修订原因只采用双方在对话里明确说过的内容。首次导入某条备份消息时，若 Aru 的修订记录能证实存在不同的已完成正文，也会触发复核。已处理的消息重复上传相同正文时沿用现有结果。可在队列 `status` 的 `pending_edit_reviews` 查看待复核的原话数量。
